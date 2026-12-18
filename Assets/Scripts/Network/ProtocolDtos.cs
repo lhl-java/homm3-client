@@ -84,6 +84,48 @@ namespace Homm3.Network
     }
 
     [Serializable]
+    public sealed class OrderRecordDto
+    {
+        public string order_id;
+        public string sku_id;
+        public long amount_fen;
+        public string status;
+        public string gift_recipient_id;
+    }
+
+    [Serializable]
+    public sealed class CreateOrderResponseDto
+    {
+        public bool ok;
+        public OrderRecordDto order;
+    }
+
+    [Serializable]
+    public sealed class CreateOrderRequestDto
+    {
+        public string sku_id;
+        public string idempotency_key;
+        public BundleQuoteDto bundle_quote;
+    }
+
+    [Serializable]
+    public sealed class GiftSendRequestDto
+    {
+        public string sku_id;
+        public string recipient_id;
+        public string idempotency_key;
+    }
+
+    [Serializable]
+    public sealed class PaymentWebhookDto
+    {
+        public string order_id;
+        public string external_tx_id;
+        public long amount_fen;
+        public string nonce;
+    }
+
+    [Serializable]
     public sealed class TravelogueVolumeDto
     {
         public string volume_id;
@@ -272,6 +314,7 @@ namespace Homm3.Network
         public int defense;
         public float crit_rate;
         public bool alive;
+        public bool has_moved;
         public bool has_acted;
         public bool defending;
         public bool waiting;

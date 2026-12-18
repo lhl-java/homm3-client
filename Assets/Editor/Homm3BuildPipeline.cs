@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Homm3.Rendering;
 using Homm3.UI;
 using UnityEditor;
 using UnityEditor.Build;
@@ -7,6 +8,7 @@ using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace Homm3.Editor
@@ -14,20 +16,46 @@ namespace Homm3.Editor
     public static class Homm3BuildPipeline
     {
         private const string MainScenePath = "Assets/Scenes/Main.unity";
+        private const string MinimalRpAssetPath = "Assets/Settings/DaoistMinimalRP.asset";
         private const long WebGlInitialBudgetBytes = 4L * 1024L * 1024L;
+
+        [MenuItem("Homm3/0. Ensure Minimal Render Pipeline")]
+        public static void EnsureMinimalRenderPipeline()
+        {
+            Directory.CreateDirectory("Assets/Settings");
+            var rp = AssetDatabase.LoadAssetAtPath<DaoistMinimalRenderPipelineAsset>(MinimalRpAssetPath);
+            if (rp == null)
+            {
+                rp = ScriptableObject.CreateInstance<DaoistMinimalRenderPipelineAsset>();
+                AssetDatabase.CreateAsset(rp, MinimalRpAssetPath);
+            }
+            GraphicsSettings.defaultRenderPipeline = rp;
+            int prevQuality = QualitySettings.GetQualityLevel();
+            for (int i = 0; i < QualitySettings.names.Length; i++)
+            {
+                QualitySettings.SetQualityLevel(i, false);
+                QualitySettings.renderPipeline = rp;
+            }
+            QualitySettings.SetQualityLevel(prevQuality, false);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Homm3Build] Assigned DaoistMinimalRenderPipelineAsset to GraphicsSettings & QualitySettings.");
+        }
 
         [MenuItem("Homm3/1. Setup Main Scene")]
         public static void SetupMainScene()
         {
+            EnsureMinimalRenderPipeline();
             Directory.CreateDirectory("Assets/Scenes");
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
 
-            // Ensure Camera has Daoist warm sky daylight clear color and no heavy built-in skybox
+            // Ensure Camera has Daoist warm sky daylight clear color and no heavy built-in skybox/HDR/MSAA bloat
             RenderSettings.skybox = null;
             if (Camera.main != null)
             {
                 Camera.main.clearFlags = CameraClearFlags.SolidColor;
                 Camera.main.backgroundColor = new Color(0.84f, 0.92f, 0.90f, 1f);
+                Camera.main.allowHDR = false;
+                Camera.main.allowMSAA = false;
             }
 
             // Ensure UGUI EventSystem is mounted in scene for PC/Mobile/WebGL/Console input
@@ -62,14 +90,13 @@ namespace Homm3.Editor
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
             PlayerSettings.WebGL.decompressionFallback = false;
             PlayerSettings.WebGL.dataCaching = true;
-            PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.None;
+            PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
             PlayerSettings.WebGL.debugSymbolMode = WebGLDebugSymbolMode.Off;
-            PlayerSettings.WebGL.wasm2023 = true;
             UnityEditor.WebGL.UserBuildSettings.codeOptimization =
                 UnityEditor.WebGL.WasmCodeOptimization.DiskSizeLTO;
 
             AssetDatabase.SaveAssets();
-            Debug.Log("[Homm3Build] Applied WebGL release settings (Brotli + High stripping + OptimizeSize + DiskSizeLTO).");
+            Debug.Log("[Homm3Build] Applied WebGL release settings (Brotli + High stripping + OptimizeSize + DiskSizeLTO + MinimalSRP).");
         }
 
         [MenuItem("Homm3/3. Build WebGL Production")]
@@ -92,6 +119,18 @@ namespace Homm3.Editor
             if (summary.result != BuildResult.Succeeded)
             {
                 throw new Exception($"WebGL build failed: {summary.result} ({summary.totalErrors} errors)");
+            }
+
+            // Enable preserveDrawingBuffer so Share Card canvas capture & automated visual QA work cleanly.
+            string indexPath = Path.Combine(outDir, "index.html");
+            if (File.Exists(indexPath))
+            {
+                string html = File.ReadAllText(indexPath);
+                if (!html.Contains("preserveDrawingBuffer"))
+                {
+                    html = html.Replace("showBanner: unityShowBanner,", "showBanner: unityShowBanner,\n        webglContextAttributes: { preserveDrawingBuffer: true },");
+                    File.WriteAllText(indexPath, html);
+                }
             }
 
             string buildSubDir = Path.Combine(outDir, "Build");

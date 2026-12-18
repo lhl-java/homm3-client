@@ -6,7 +6,10 @@ namespace Homm3.UI
     /// <summary>
     /// Event-driven HUD bus so UI reacts only when state actually changes (zero per-frame polling).
     /// </summary>
-    public static class HudEventBus
+#if UNITY_7000_0_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.AutoStaticsCleanup]
+#endif
+    public static partial class HudEventBus
     {
         public static event Action<string> OnStatusChanged;
         public static event Action<int, int, int> OnBattleHudChanged; // round, matchGold, feverStreak

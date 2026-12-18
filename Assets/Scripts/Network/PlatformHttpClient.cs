@@ -79,6 +79,52 @@ namespace Homm3.Network
             }));
         }
 
+        public void CreateOrder(string skuId, BundleQuoteDto quote, Action<CreateOrderResponseDto, string> onDone)
+        {
+            string idem = "ord_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string body;
+            if (quote != null)
+            {
+                body = JsonUtility.ToJson(new CreateOrderRequestDto { sku_id = skuId, idempotency_key = idem, bundle_quote = quote });
+            }
+            else
+            {
+                body = "{\"sku_id\":\"" + skuId + "\",\"idempotency_key\":\"" + idem + "\"}";
+            }
+            StartCoroutine(PostJson(baseUrl + "/api/v1/payments/create", body, true, (json, err) =>
+            {
+                if (err != null) { onDone?.Invoke(null, err); return; }
+                onDone?.Invoke(JsonUtility.FromJson<CreateOrderResponseDto>(json), null);
+            }));
+        }
+
+        public void FulfillSandboxOrder(OrderRecordDto order, string externalTxId, Action<bool, string> onDone)
+        {
+            var wh = new PaymentWebhookDto
+            {
+                order_id = order.order_id,
+                external_tx_id = externalTxId,
+                amount_fen = order.amount_fen,
+                nonce = "n_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            };
+            StartCoroutine(PostJson(baseUrl + "/api/v1/payments/webhook", JsonUtility.ToJson(wh), false, (json, err) => onDone?.Invoke(err == null, err ?? json)));
+        }
+
+        public void SendFriendGift(string skuId, string recipientId, Action<CreateOrderResponseDto, string> onDone)
+        {
+            var req = new GiftSendRequestDto
+            {
+                sku_id = skuId,
+                recipient_id = recipientId,
+                idempotency_key = "gift_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            };
+            StartCoroutine(PostJson(baseUrl + "/api/v1/store/gifts/send", JsonUtility.ToJson(req), true, (json, err) =>
+            {
+                if (err != null) { onDone?.Invoke(null, err); return; }
+                onDone?.Invoke(JsonUtility.FromJson<CreateOrderResponseDto>(json), null);
+            }));
+        }
+
         public void CreatePveTemplate(PveTemplateCreateDto req, Action<PveTemplateResponseDto, string> onDone)
         {
             StartCoroutine(PostJson(baseUrl + "/api/v1/pve/templates", JsonUtility.ToJson(req), true, (json, err) =>
@@ -117,14 +163,31 @@ namespace Homm3.Network
             }));
         }
 
-        public void QuickSaveRoom(string roomId, Action<bool, string> onDone)
+        public void QuickSaveRoom(string roomId, string battleTicket, Action<bool, string> onDone)
         {
-            StartCoroutine(PostJson(battleHttpBaseUrl + "/api/v1/battle/rooms/" + roomId + "/quicksave", "{}", false, (json, err) => onDone?.Invoke(err == null, err ?? json)));
+            StartCoroutine(PostJsonWithBearer(battleHttpBaseUrl + "/api/v1/battle/rooms/" + roomId + "/quicksave", "{}", battleTicket, (json, err) => onDone?.Invoke(err == null, err ?? json)));
         }
 
-        public void ResumeRoom(string roomId, Action<bool, string> onDone)
+        public void ResumeRoom(string roomId, string battleTicket, Action<bool, string> onDone)
         {
-            StartCoroutine(PostJson(battleHttpBaseUrl + "/api/v1/battle/rooms/" + roomId + "/resume", "{}", false, (json, err) => onDone?.Invoke(err == null, err ?? json)));
+            StartCoroutine(PostJsonWithBearer(battleHttpBaseUrl + "/api/v1/battle/rooms/" + roomId + "/resume", "{}", battleTicket, (json, err) => onDone?.Invoke(err == null, err ?? json)));
+        }
+
+        private IEnumerator PostJsonWithBearer(string fullUrl, string jsonBody, string bearerToken, Action<string, string> onDone)
+        {
+            using var req = new UnityWebRequest(fullUrl, "POST");
+            byte[] raw = Encoding.UTF8.GetBytes(jsonBody);
+            req.uploadHandler = new UploadHandlerRaw(raw);
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.timeout = 8;
+            req.SetRequestHeader("Content-Type", "application/json");
+            if (!string.IsNullOrEmpty(bearerToken))
+                req.SetRequestHeader("Authorization", "Bearer " + bearerToken);
+            yield return req.SendWebRequest();
+            if (req.result != UnityWebRequest.Result.Success)
+                onDone?.Invoke(null, req.error + " " + req.downloadHandler.text);
+            else
+                onDone?.Invoke(req.downloadHandler.text, null);
         }
 
         private IEnumerator GetJson(string fullUrl, bool withAuth, Action<string, string> onDone)

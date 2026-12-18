@@ -11,20 +11,24 @@ namespace Homm3.UI
 {
     /// <summary>
     /// Interactive 11x7 Hexagonal Tactical Battlefield for Mobile & Cross-Platform Multiplayer.
-    /// Supports tap-to-select, tap reachable green hex to move, tap red enemy to attack/punish exposed feint,
-    /// spell targeting mode, real Nano Banana 3 unit sprites, HP/stack badges, and pooled floating damage pops.
+    /// Implements GameDev 5-dim polish:
+    /// - True procedural pointy-top hexagonal tiles with subtle Daoist jade-gold border
+    /// - Soft figure-ground foot shadows beneath every unit + idle breathing motion
+    /// - Full 4-stage UGUI combat impact (squash/stretch, WCAG flash, knockback, real-time hit-stop, trauma^2 board shake)
+    /// - Pooled hit-spark particles & overshoot bouncing damage pops (with calligraphy crit emphasis)
+    /// - Companion Spirit Pet visual badge orbiting beside local player's hero (0 combat bonus)
     /// </summary>
     public sealed class HexBoardView : MonoBehaviour
     {
         public const int GridW = 11;
         public const int GridH = 7;
 
-        private static readonly Color ColCellIdle = new Color(0.95f, 0.90f, 0.78f, 0.24f);
-        private static readonly Color ColCellMove = new Color(0.16f, 0.68f, 0.48f, 0.56f);
-        private static readonly Color ColCellAttack = new Color(0.84f, 0.22f, 0.18f, 0.62f);
-        private static readonly Color ColCellHazard = new Color(0.94f, 0.52f, 0.14f, 0.52f);
-        private static readonly Color ColCellSelected = new Color(0.95f, 0.78f, 0.24f, 0.72f);
-        private static readonly Color ColCellSpell = new Color(0.85f, 0.36f, 0.12f, 0.42f);
+        private static readonly Color ColCellIdle = new Color(0.90f, 0.84f, 0.70f, 0.46f);
+        private static readonly Color ColCellMove = new Color(0.16f, 0.72f, 0.50f, 0.68f);
+        private static readonly Color ColCellAttack = new Color(0.86f, 0.22f, 0.18f, 0.74f);
+        private static readonly Color ColCellHazard = new Color(0.95f, 0.50f, 0.14f, 0.66f);
+        private static readonly Color ColCellSelected = new Color(0.98f, 0.80f, 0.22f, 0.84f);
+        private static readonly Color ColCellSpell = new Color(0.88f, 0.36f, 0.12f, 0.54f);
 
         private sealed class CellVisual
         {
@@ -32,11 +36,16 @@ namespace Homm3.UI
             public int R;
             public RectTransform Root;
             public Image TileBg;
+            public Image FootShadow;
+            public RectTransform PortraitRt;
             public Image UnitPortrait;
+            public Image PetBadge;
             public Image HpBarFill;
             public GameObject HpBarBg;
             public Text BadgeText;
             public Text ExposeTag;
+            public bool HasAliveUnit;
+            public bool IsActiveUnit;
         }
 
         private RuntimeArtLoader _art;
@@ -44,22 +53,35 @@ namespace Homm3.UI
         private ProceduralSfxPlayer _sfx;
         private Font _font;
         private Image _bgImage;
+        private RectTransform _boardShakePivot;
         private RectTransform _gridContainer;
         private RectTransform _fxLayer;
 
+        private Sprite _hexTileSprite;
+        private Sprite _footShadowSprite;
+        private Sprite _sparkSprite;
+
         private readonly CellVisual[,] _cells = new CellVisual[GridW, GridH];
         private readonly Queue<Text> _damagePopPool = new Queue<Text>(16);
+        private readonly Queue<Image> _sparkPool = new Queue<Image>(32);
 
         private RoomSnapshotDto _snap;
         private string _localPlayerId;
         private string _selectedUnitId;
         private string _pendingSpellId;
-        private int _lastEventCount;
+        private string _equippedPetFile = "pet_jade_rabbit_default.png";
+        private string _lastEventSignature = "";
 
         public string SelectedUnitId => _selectedUnitId;
         public event Action<BattleActionDto> OnActionRequested;
         public event Action<string> OnSelectionHintChanged;
         public event Action<HexUnitDto> OnUnitSelected;
+
+        public void SetEquippedPetFile(string petArtFile)
+        {
+            if (!string.IsNullOrEmpty(petArtFile)) _equippedPetFile = petArtFile;
+            RefreshVisuals();
+        }
 
         public void Initialize(RuntimeArtLoader artLoader, CombatJuiceController juice, ProceduralSfxPlayer sfx, Font font)
         {
@@ -68,28 +90,52 @@ namespace Homm3.UI
             _sfx = sfx;
             _font = font;
 
+            BuildProceduralBoardSprites();
+
             var bgGo = new GameObject("ArenaBackground");
             bgGo.transform.SetParent(transform, false);
             var bgRt = bgGo.AddComponent<RectTransform>();
             Stretch(bgRt, Vector2.zero, Vector2.one);
             _bgImage = bgGo.AddComponent<Image>();
-            _bgImage.color = Color.white;
+            _bgImage.color = new Color(0.95f, 0.95f, 0.95f, 1f);
             _bgImage.preserveAspect = false;
             _bgImage.raycastTarget = false;
             _art.LoadSprite("bg_hex_battle_spring_sanctuary.jpg", sp => { if (sp != null && _bgImage != null) _bgImage.sprite = sp; });
 
+            var shakeGo = new GameObject("BoardShakePivot");
+            shakeGo.transform.SetParent(transform, false);
+            _boardShakePivot = shakeGo.AddComponent<RectTransform>();
+            Stretch(_boardShakePivot, new Vector2(0.055f, 0.162f), new Vector2(0.945f, 0.852f));
+            if (_juice != null) _juice.SetUiShakePivot(_boardShakePivot);
+
             var gridGo = new GameObject("HexGrid11x7");
-            gridGo.transform.SetParent(transform, false);
+            gridGo.transform.SetParent(_boardShakePivot, false);
             _gridContainer = gridGo.AddComponent<RectTransform>();
-            // Align cleanly above the Unit Inspector Strip and below the Boss Bark strip
-            Stretch(_gridContainer, new Vector2(0.06f, 0.165f), new Vector2(0.94f, 0.85f));
+            Stretch(_gridContainer, Vector2.zero, Vector2.one);
 
             BuildHexCells();
 
-            var fxGo = new GameObject("DamagePopLayer");
-            fxGo.transform.SetParent(transform, false);
+            var fxGo = new GameObject("DamagePopAndSparkLayer");
+            fxGo.transform.SetParent(_boardShakePivot, false);
             _fxLayer = fxGo.AddComponent<RectTransform>();
-            Stretch(_fxLayer, new Vector2(0.06f, 0.165f), new Vector2(0.94f, 0.85f));
+            Stretch(_fxLayer, Vector2.zero, Vector2.one);
+        }
+
+        private void Update()
+        {
+            // Subtle idle breathing bob on alive units that can still act (zero allocations).
+            float t = Time.unscaledTime;
+            for (int r = 0; r < GridH; r++)
+            {
+                for (int q = 0; q < GridW; q++)
+                {
+                    var cell = _cells[q, r];
+                    if (cell == null || !cell.HasAliveUnit || cell.PortraitRt == null) continue;
+                    if (!cell.IsActiveUnit) continue;
+                    float bob = 1f + 0.032f * Mathf.Sin(t * 3.4f + q * 0.7f + r * 1.1f);
+                    cell.PortraitRt.localScale = new Vector3(1f / Mathf.Sqrt(bob), bob, 1f);
+                }
+            }
         }
 
         public void SetSpellTargetMode(string spellId)
@@ -138,52 +184,64 @@ namespace Homm3.UI
             }
             OnUnitSelected?.Invoke(FindUnit(_selectedUnitId));
 
-            // Spawn floating damage pops, SFX & combat juice for newly arrived combat events
+            RefreshVisuals();
+
+            // Monotonic event dedup (works accurately even after recent_events ring buffer reaches 16)
             if (_snap != null && _snap.recent_events != null && _snap.recent_events.Length > 0)
             {
                 var latest = _snap.recent_events[_snap.recent_events.Length - 1];
-                if (_snap.recent_events.Length != _lastEventCount || latest.type == "damage" || latest.type == "spell_heal")
+                string sig = $"{_snap.round}|{_snap.recent_events.Length}|{latest.type}|{latest.actor_id}|{latest.target}|{latest.value}|{latest.detail}";
+                if (sig != _lastEventSignature)
                 {
-                    _lastEventCount = _snap.recent_events.Length;
-                    if (latest.type == "damage" && !string.IsNullOrEmpty(latest.target))
-                    {
-                        var targetU = FindUnit(latest.target);
-                        if (targetU != null)
-                        {
-                            SpawnFloatingPop(targetU.q, targetU.r, latest.crit ? $"-{latest.value} 暴击!" : $"-{latest.value}", latest.crit ? new Color(1f, 0.85f, 0.15f) : new Color(1f, 0.35f, 0.28f));
-                            if (_juice != null) _juice.TriggerFeedback(latest.crit ? JuiceTier.Large : JuiceTier.Medium);
-                            if (_sfx != null) _sfx.Play(latest.crit ? SfxKind.Crit : SfxKind.Hit);
-                        }
-                    }
-                    else if (latest.type == "spell_heal" && !string.IsNullOrEmpty(latest.target))
-                    {
-                        var targetU = FindUnit(latest.target);
-                        if (targetU != null)
-                        {
-                            SpawnFloatingPop(targetU.q, targetU.r, $"+{latest.value} 回春", new Color(0.32f, 0.96f, 0.58f));
-                            if (_sfx != null) _sfx.Play(SfxKind.SpellHeal);
-                        }
-                    }
-                    else if (latest.type == "move" && _sfx != null)
-                    {
-                        _sfx.Play(SfxKind.Move);
-                    }
-                    else if (latest.type == "emote" && _sfx != null)
-                    {
-                        _sfx.Play(SfxKind.Emote);
-                    }
-                    else if ((latest.type == "mine_captured" || latest.type == "build_town" || latest.type == "buy_curio") && _sfx != null)
-                    {
-                        _sfx.Play(SfxKind.Coin);
-                    }
-                    else if (latest.type == "victory" && _sfx != null)
-                    {
-                        _sfx.Play(SfxKind.Victory);
-                    }
+                    _lastEventSignature = sig;
+                    TriggerEventFeedback(latest);
                 }
             }
+        }
 
-            RefreshVisuals();
+        private void TriggerEventFeedback(BattleEventDto latest)
+        {
+            if (latest.type == "damage" && !string.IsNullOrEmpty(latest.target))
+            {
+                var targetU = FindUnit(latest.target);
+                if (targetU != null && targetU.q >= 0 && targetU.q < GridW && targetU.r >= 0 && targetU.r < GridH)
+                {
+                    var cell = _cells[targetU.q, targetU.r];
+                    var actorU = FindUnit(latest.actor_id);
+                    Vector2 knockDir = actorU != null
+                        ? new Vector2(targetU.q - actorU.q, actorU.r - targetU.r).normalized * (latest.crit ? 20f : 12f)
+                        : new Vector2(targetU.team == 2 ? 14f : -14f, 4f);
+
+                    string popText = latest.crit ? $"暴! -{latest.value}" : $"-{latest.value}";
+                    Color popColor = latest.crit ? new Color(1f, 0.88f, 0.16f, 1f) : new Color(1f, 0.34f, 0.26f, 1f);
+                    SpawnFloatingPop(targetU.q, targetU.r, popText, popColor, latest.crit);
+                    SpawnHitSparks(targetU.q, targetU.r, latest.crit ? 14 : 7, latest.crit ? new Color(1f, 0.85f, 0.22f, 1f) : new Color(1f, 0.48f, 0.26f, 1f));
+                    if (_juice != null)
+                        _juice.TriggerUiImpact(latest.crit ? JuiceTier.Large : JuiceTier.Medium, cell.PortraitRt, cell.UnitPortrait, knockDir);
+                    if (_sfx != null)
+                        _sfx.Play(latest.crit ? SfxKind.Crit : SfxKind.Hit);
+                }
+            }
+            else if (latest.type == "spell_heal" && !string.IsNullOrEmpty(latest.target))
+            {
+                var targetU = FindUnit(latest.target);
+                if (targetU != null)
+                {
+                    SpawnFloatingPop(targetU.q, targetU.r, $"+{latest.value} 回春", new Color(0.32f, 0.96f, 0.58f, 1f), false);
+                    SpawnHitSparks(targetU.q, targetU.r, 8, new Color(0.38f, 0.98f, 0.65f, 1f));
+                    if (_sfx != null) _sfx.Play(SfxKind.SpellHeal);
+                }
+            }
+            else if (latest.type == "easter_redpacket")
+            {
+                SpawnFloatingPop(GridW / 2, GridH / 2, $"+{latest.value} 财神红包!", new Color(1f, 0.86f, 0.18f, 1f), true);
+                SpawnHitSparks(GridW / 2, GridH / 2, 16, new Color(1f, 0.82f, 0.18f, 1f));
+                if (_sfx != null) _sfx.Play(SfxKind.Coin);
+            }
+            else if (latest.type == "move" && _sfx != null) _sfx.Play(SfxKind.Move);
+            else if (latest.type == "emote" && _sfx != null) _sfx.Play(SfxKind.Emote);
+            else if ((latest.type == "mine_captured" || latest.type == "build_town" || latest.type == "buy_curio") && _sfx != null) _sfx.Play(SfxKind.Coin);
+            else if (latest.type == "victory" && _sfx != null) _sfx.Play(SfxKind.Victory);
         }
 
         private void BuildHexCells()
@@ -199,35 +257,55 @@ namespace Homm3.UI
                     var go = new GameObject($"Hex_{q}_{r}");
                     go.transform.SetParent(_gridContainer, false);
                     var rt = go.AddComponent<RectTransform>();
-                    float xMin = q * cellW + oddShift + 0.003f;
-                    float yMax = 1f - r * cellH - 0.004f;
-                    float xMax = xMin + cellW - 0.006f;
-                    float yMin = yMax - cellH + 0.008f;
+                    float xMin = q * cellW + oddShift - 0.002f;
+                    float yMax = 1f - r * cellH + 0.008f;
+                    float xMax = xMin + cellW + 0.004f;
+                    float yMin = yMax - cellH - 0.016f;
                     Stretch(rt, new Vector2(xMin, yMin), new Vector2(xMax, yMax));
 
                     var tileBg = go.AddComponent<Image>();
+                    tileBg.sprite = _hexTileSprite;
                     tileBg.color = ColCellIdle;
 
                     var btn = go.AddComponent<Button>();
                     btn.onClick.AddListener(() => OnCellTapped(cq, cr));
 
+                    // Figure-ground soft foot shadow beneath unit sprite (Dim 5 clarity)
+                    var shadowGo = new GameObject("FootShadow");
+                    shadowGo.transform.SetParent(go.transform, false);
+                    Stretch(shadowGo.AddComponent<RectTransform>(), new Vector2(0.18f, 0.14f), new Vector2(0.82f, 0.34f));
+                    var shadowImg = shadowGo.AddComponent<Image>();
+                    shadowImg.sprite = _footShadowSprite;
+                    shadowImg.color = new Color(0.06f, 0.08f, 0.06f, 0.52f);
+                    shadowImg.raycastTarget = false;
+                    shadowImg.enabled = false;
+
                     // Unit portrait sprite
                     var portGo = new GameObject("UnitSprite");
                     portGo.transform.SetParent(go.transform, false);
                     var portRt = portGo.AddComponent<RectTransform>();
-                    Stretch(portRt, new Vector2(0.06f, 0.18f), new Vector2(0.94f, 0.98f));
+                    Stretch(portRt, new Vector2(0.08f, 0.19f), new Vector2(0.92f, 0.96f));
                     var portImg = portGo.AddComponent<Image>();
                     portImg.preserveAspect = true;
                     portImg.raycastTarget = false;
                     portImg.enabled = false;
 
+                    // Companion Spirit Pet mini badge beside local player's hero (0 combat bonus)
+                    var petGo = new GameObject("PetCompanion");
+                    petGo.transform.SetParent(go.transform, false);
+                    Stretch(petGo.AddComponent<RectTransform>(), new Vector2(0.62f, 0.18f), new Vector2(1.02f, 0.58f));
+                    var petImg = petGo.AddComponent<Image>();
+                    petImg.preserveAspect = true;
+                    petImg.raycastTarget = false;
+                    petImg.enabled = false;
+
                     // HP bar background & fill
                     var hpBgGo = new GameObject("HpBg");
                     hpBgGo.transform.SetParent(go.transform, false);
                     var hpBgRt = hpBgGo.AddComponent<RectTransform>();
-                    Stretch(hpBgRt, new Vector2(0.08f, 0.03f), new Vector2(0.92f, 0.14f));
+                    Stretch(hpBgRt, new Vector2(0.12f, 0.05f), new Vector2(0.88f, 0.15f));
                     var hpBgImg = hpBgGo.AddComponent<Image>();
-                    hpBgImg.color = new Color(0.12f, 0.10f, 0.08f, 0.85f);
+                    hpBgImg.color = new Color(0.10f, 0.09f, 0.08f, 0.88f);
                     hpBgImg.raycastTarget = false;
 
                     var hpFillGo = new GameObject("HpFill");
@@ -239,11 +317,11 @@ namespace Homm3.UI
                     hpFillImg.raycastTarget = false;
                     hpBgGo.SetActive(false);
 
-                    // Stack count + element badge
+                    // Stack count + element badge with crisp dark outline for contrast
                     var badgeGo = new GameObject("Badge");
                     badgeGo.transform.SetParent(go.transform, false);
                     var badgeRt = badgeGo.AddComponent<RectTransform>();
-                    Stretch(badgeRt, new Vector2(0.02f, 0.12f), new Vector2(0.98f, 0.36f));
+                    Stretch(badgeRt, new Vector2(0.04f, 0.14f), new Vector2(0.96f, 0.38f));
                     var badgeTxt = badgeGo.AddComponent<Text>();
                     badgeTxt.font = _font;
                     badgeTxt.fontSize = 15;
@@ -251,6 +329,9 @@ namespace Homm3.UI
                     badgeTxt.color = Color.white;
                     badgeTxt.alignment = TextAnchor.LowerCenter;
                     badgeTxt.raycastTarget = false;
+                    var badgeOut = badgeGo.AddComponent<Outline>();
+                    badgeOut.effectColor = new Color(0.08f, 0.07f, 0.06f, 0.90f);
+                    badgeOut.effectDistance = new Vector2(1.2f, -1.2f);
 
                     // Exposed feint punish tag (+35% crit!)
                     var expGo = new GameObject("ExposeTag");
@@ -264,6 +345,9 @@ namespace Homm3.UI
                     expTxt.color = new Color(1f, 0.92f, 0.18f, 1f);
                     expTxt.alignment = TextAnchor.UpperCenter;
                     expTxt.raycastTarget = false;
+                    var expOut = expGo.AddComponent<Outline>();
+                    expOut.effectColor = new Color(0.55f, 0.08f, 0.05f, 0.95f);
+                    expOut.effectDistance = new Vector2(1.2f, -1.2f);
 
                     _cells[q, r] = new CellVisual
                     {
@@ -271,7 +355,10 @@ namespace Homm3.UI
                         R = r,
                         Root = rt,
                         TileBg = tileBg,
+                        FootShadow = shadowImg,
+                        PortraitRt = portRt,
                         UnitPortrait = portImg,
+                        PetBadge = petImg,
                         HpBarFill = hpFillImg,
                         HpBarBg = hpBgGo,
                         BadgeText = badgeTxt,
@@ -293,9 +380,14 @@ namespace Homm3.UI
                 {
                     var cell = _cells[q, r];
                     cell.UnitPortrait.enabled = false;
+                    cell.FootShadow.enabled = false;
+                    cell.PetBadge.enabled = false;
                     cell.HpBarBg.SetActive(false);
                     cell.BadgeText.text = "";
                     cell.ExposeTag.text = "";
+                    cell.HasAliveUnit = false;
+                    cell.IsActiveUnit = false;
+                    cell.PortraitRt.localScale = Vector3.one;
 
                     Color bg = ColCellIdle;
                     if (!string.IsNullOrEmpty(_pendingSpellId))
@@ -311,16 +403,27 @@ namespace Homm3.UI
                     var unit = FindUnitAt(q, r);
                     if (unit != null && unit.alive)
                     {
+                        cell.HasAliveUnit = true;
+                        cell.IsActiveUnit = !unit.has_acted;
+                        cell.FootShadow.enabled = true;
                         cell.UnitPortrait.enabled = true;
                         cell.UnitPortrait.color = unit.has_acted ? new Color(0.68f, 0.68f, 0.68f, 0.92f) : Color.white;
                         string spriteFile = (string.IsNullOrEmpty(unit.sprite_key) ? "hero_spring_caishen" : unit.sprite_key) + ".png";
                         var targetImg = cell.UnitPortrait;
                         _art.LoadSprite(spriteFile, sp => { if (sp != null && targetImg != null) targetImg.sprite = sp; });
 
+                        // Show 0-combat-bonus Companion Pet orbiting local player's main hero stack!
+                        if (unit.unit_id == "hero_" + _localPlayerId)
+                        {
+                            cell.PetBadge.enabled = true;
+                            var petImg = cell.PetBadge;
+                            _art.LoadSprite(_equippedPetFile, sp => { if (sp != null && petImg != null) petImg.sprite = sp; });
+                        }
+
                         cell.HpBarBg.SetActive(true);
                         float hpRatio = unit.max_hp > 0 ? Mathf.Clamp01((float)unit.hp / unit.max_hp) : 0f;
                         cell.HpBarFill.rectTransform.anchorMax = new Vector2(hpRatio, 1f);
-                        cell.HpBarFill.color = unit.team == 1 ? new Color(0.16f, 0.80f, 0.45f, 1f) : new Color(0.88f, 0.24f, 0.20f, 1f);
+                        cell.HpBarFill.color = unit.team == 1 ? new Color(0.16f, 0.82f, 0.46f, 1f) : new Color(0.88f, 0.24f, 0.20f, 1f);
 
                         string elemCn = ElementToCn(unit.element);
                         string stateTag = unit.defending ? "[防]" : (unit.waiting ? "[蓄]" : (unit.has_acted ? "✓" : ""));
@@ -342,7 +445,7 @@ namespace Homm3.UI
                                 bg = ColCellAttack;
                         }
                     }
-                    else if (selected != null && selected.owner_id == _localPlayerId && string.IsNullOrEmpty(_pendingSpellId))
+                    else if (selected != null && selected.owner_id == _localPlayerId && !selected.has_moved && !selected.has_acted && string.IsNullOrEmpty(_pendingSpellId))
                     {
                         int d = HexDist(selected.q, selected.r, q, r);
                         if (d > 0 && d <= Mathf.Max(1, selected.move_range))
@@ -358,7 +461,6 @@ namespace Homm3.UI
         {
             if (_snap == null) return;
 
-            // Spell targeting mode takes priority
             if (!string.IsNullOrEmpty(_pendingSpellId))
             {
                 string spell = _pendingSpellId;
@@ -379,7 +481,6 @@ namespace Homm3.UI
             var tappedUnit = FindUnitAt(q, r);
             var selected = FindUnit(_selectedUnitId);
 
-            // Tap any alive unit -> inspect it; if own unit, also select it for action
             if (tappedUnit != null && tappedUnit.alive && tappedUnit.owner_id == _localPlayerId)
             {
                 _selectedUnitId = tappedUnit.unit_id;
@@ -396,9 +497,13 @@ namespace Homm3.UI
                 return;
             }
 
-            // Tap enemy unit -> attack (or auto-punish if exposed)
             if (tappedUnit != null && tappedUnit.alive && tappedUnit.team != selected.team)
             {
+                if (selected.has_acted)
+                {
+                    OnSelectionHintChanged?.Invoke($"【{selected.name}】本回合已行动，请切换其他道兵或点击结束回合");
+                    return;
+                }
                 int d = HexDist(selected.q, selected.r, q, r);
                 if (d > Mathf.Max(1, selected.attack_range))
                 {
@@ -416,7 +521,12 @@ namespace Homm3.UI
                 return;
             }
 
-            // Tap empty reachable hex -> move
+            if (selected.has_moved || selected.has_acted)
+            {
+                OnSelectionHintChanged?.Invoke($"【{selected.name}】本回合已移动或行动完毕");
+                return;
+            }
+
             int moveDist = HexDist(selected.q, selected.r, q, r);
             if (moveDist > 0 && moveDist <= Mathf.Max(1, selected.move_range))
             {
@@ -430,18 +540,76 @@ namespace Homm3.UI
             }
         }
 
-        private void SpawnFloatingPop(int q, int r, string text, Color col)
+        private void SpawnFloatingPop(int q, int r, string text, Color col, bool isCrit)
         {
             if (_fxLayer == null || q < 0 || q >= GridW || r < 0 || r >= GridH) return;
             Text pop = _damagePopPool.Count > 0 ? _damagePopPool.Dequeue() : CreatePopText();
             pop.gameObject.SetActive(true);
             pop.text = text;
             pop.color = col;
+            pop.fontSize = isCrit ? 32 : 24;
             var cellRt = _cells[q, r].Root;
             pop.rectTransform.anchorMin = cellRt.anchorMin;
             pop.rectTransform.anchorMax = cellRt.anchorMax;
             pop.rectTransform.anchoredPosition = Vector2.zero;
-            StartCoroutine(AnimatePopRoutine(pop));
+            pop.rectTransform.localScale = isCrit ? new Vector3(1.5f, 1.5f, 1f) : Vector3.one;
+            StartCoroutine(AnimatePopRoutine(pop, isCrit));
+        }
+
+        private void SpawnHitSparks(int q, int r, int count, Color sparkColor)
+        {
+            if (_fxLayer == null || _sparkSprite == null || q < 0 || q >= GridW || r < 0 || r >= GridH) return;
+            var cellRt = _cells[q, r].Root;
+            Vector2 centerAnchor = (cellRt.anchorMin + cellRt.anchorMax) * 0.5f;
+            for (int i = 0; i < count; i++)
+            {
+                var img = _sparkPool.Count > 0 ? _sparkPool.Dequeue() : CreateSparkImage();
+                img.gameObject.SetActive(true);
+                img.color = sparkColor;
+                var rt = img.rectTransform;
+                rt.anchorMin = centerAnchor;
+                rt.anchorMax = centerAnchor;
+                float size = UnityEngine.Random.Range(10f, 20f);
+                rt.sizeDelta = new Vector2(size, size);
+                rt.anchoredPosition = Vector2.zero;
+                float angle = (i / (float)count) * Mathf.PI * 2f + UnityEngine.Random.Range(-0.25f, 0.25f);
+                float speed = UnityEngine.Random.Range(48f, 115f);
+                Vector2 vel = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * speed;
+                StartCoroutine(AnimateSparkRoutine(img, vel));
+            }
+        }
+
+        private Image CreateSparkImage()
+        {
+            var go = new GameObject("HitSpark");
+            go.transform.SetParent(_fxLayer, false);
+            var img = go.AddComponent<Image>();
+            img.sprite = _sparkSprite;
+            img.raycastTarget = false;
+            return img;
+        }
+
+        private IEnumerator AnimateSparkRoutine(Image img, Vector2 vel)
+        {
+            float elapsed = 0f;
+            const float dur = 0.38f;
+            Color c = img.color;
+            var rt = img.rectTransform;
+            while (elapsed < dur && img != null)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float u = Mathf.Clamp01(elapsed / dur);
+                float ease = 1f - (1f - u) * (1f - u);
+                rt.anchoredPosition = vel * ease;
+                rt.localScale = Vector3.one * (1f - 0.65f * u);
+                img.color = new Color(c.r, c.g, c.b, 1f - u);
+                yield return null;
+            }
+            if (img != null)
+            {
+                img.gameObject.SetActive(false);
+                _sparkPool.Enqueue(img);
+            }
         }
 
         private Text CreatePopText()
@@ -454,24 +622,98 @@ namespace Homm3.UI
             t.fontStyle = FontStyle.Bold;
             t.alignment = TextAnchor.MiddleCenter;
             t.raycastTarget = false;
+            var outl = go.AddComponent<Outline>();
+            outl.effectColor = new Color(0.18f, 0.04f, 0.02f, 0.95f);
+            outl.effectDistance = new Vector2(1.8f, -1.8f);
             return t;
         }
 
-        private IEnumerator AnimatePopRoutine(Text pop)
+        private IEnumerator AnimatePopRoutine(Text pop, bool isCrit)
         {
             float elapsed = 0f;
-            const float dur = 0.75f;
+            float dur = isCrit ? 0.92f : 0.72f;
             Color startCol = pop.color;
             while (elapsed < dur)
             {
                 elapsed += Time.unscaledDeltaTime;
                 float u = Mathf.Clamp01(elapsed / dur);
-                pop.rectTransform.anchoredPosition = new Vector2(0f, 52f * u);
+                float scale = isCrit ? Mathf.Lerp(1.48f, 1.0f, Mathf.Min(1f, u * 4f)) : Mathf.Lerp(1.18f, 1.0f, Mathf.Min(1f, u * 5f));
+                pop.rectTransform.localScale = new Vector3(scale, scale, 1f);
+                pop.rectTransform.anchoredPosition = new Vector2(0f, (isCrit ? 68f : 48f) * (1f - (1f - u) * (1f - u)));
                 pop.color = new Color(startCol.r, startCol.g, startCol.b, 1f - u * u);
                 yield return null;
             }
             pop.gameObject.SetActive(false);
             _damagePopPool.Enqueue(pop);
+        }
+
+        // Synthesizes crisp pointy-top hex tile, soft ground shadow, and spark sprites once in memory (0 bytes build bloat).
+        private void BuildProceduralBoardSprites()
+        {
+            const int S = 64;
+            var hexTex = new Texture2D(S, S, TextureFormat.RGBA32, false);
+            var pixels = new Color[S * S];
+            float r = S * 0.47f;
+            float cx = S * 0.5f, cy = S * 0.5f;
+            const float sqrt3 = 1.7320508f;
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    float dx = Mathf.Abs(x + 0.5f - cx);
+                    float dy = Mathf.Abs(y + 0.5f - cy);
+                    // Pointy-top hexagon SDF
+                    float d = Mathf.Max(dx / (r * sqrt3 * 0.5f), (dx * 0.5f + dy * sqrt3 * 0.5f) / (r * sqrt3 * 0.5f));
+                    if (d <= 1.0f)
+                    {
+                        float rim = d > 0.87f ? 1.0f : 0.0f;
+                        float edgeAlpha = Mathf.Clamp01((1.0f - d) * 18f);
+                        Color col = rim > 0.5f ? new Color(0.62f, 0.48f, 0.24f, 0.95f * edgeAlpha) : new Color(1f, 1f, 1f, 0.74f * edgeAlpha);
+                        pixels[y * S + x] = col;
+                    }
+                    else
+                    {
+                        pixels[y * S + x] = Color.clear;
+                    }
+                }
+            }
+            hexTex.SetPixels(pixels);
+            hexTex.Apply();
+            _hexTileSprite = Sprite.Create(hexTex, new Rect(0, 0, S, S), new Vector2(0.5f, 0.5f), 100f);
+
+            var shTex = new Texture2D(32, 16, TextureFormat.RGBA32, false);
+            var shPx = new Color[32 * 16];
+            for (int y = 0; y < 16; y++)
+            {
+                for (int x = 0; x < 32; x++)
+                {
+                    float nx = (x - 15.5f) / 15f;
+                    float ny = (y - 7.5f) / 7f;
+                    float d2 = nx * nx + ny * ny;
+                    float a = d2 < 1f ? Mathf.Pow(1f - d2, 1.6f) : 0f;
+                    shPx[y * 32 + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            shTex.SetPixels(shPx);
+            shTex.Apply();
+            _footShadowSprite = Sprite.Create(shTex, new Rect(0, 0, 32, 16), new Vector2(0.5f, 0.5f), 100f);
+
+            var spTex = new Texture2D(16, 16, TextureFormat.RGBA32, false);
+            var spPx = new Color[16 * 16];
+            for (int y = 0; y < 16; y++)
+            {
+                for (int x = 0; x < 16; x++)
+                {
+                    float nx = (x - 7.5f) / 7.5f;
+                    float ny = (y - 7.5f) / 7.5f;
+                    float d = Mathf.Sqrt(nx * nx + ny * ny);
+                    float a = d < 1f ? Mathf.Pow(1f - d, 1.8f) : 0f;
+                    spPx[y * 16 + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            spTex.SetPixels(spPx);
+            spTex.Apply();
+            _sparkSprite = Sprite.Create(spTex, new Rect(0, 0, 16, 16), new Vector2(0.5f, 0.5f), 100f);
         }
 
         private bool IsInHazard(int q, int r)

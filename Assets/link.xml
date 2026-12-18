@@ -1,6 +1,8 @@
 <linker>
   <!-- Preserve only flat JsonUtility DTO types so IL2CPP High stripping removes unused code -->
   <assembly fullname="Homm3.Runtime">
+    <type fullname="Homm3.Rendering.DaoistMinimalRenderPipelineAsset" preserve="all"/>
+    <type fullname="Homm3.Rendering.DaoistMinimalRenderPipeline" preserve="all"/>
     <type fullname="Homm3.Network.LoginRequestDto" preserve="all"/>
     <type fullname="Homm3.Network.PlatformPolicyDto" preserve="all"/>
     <type fullname="Homm3.Network.LoginResponseDto" preserve="all"/>
@@ -8,6 +10,11 @@
     <type fullname="Homm3.Network.CatalogResponseDto" preserve="all"/>
     <type fullname="Homm3.Network.BundleQuoteDto" preserve="all"/>
     <type fullname="Homm3.Network.BundleQuoteResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.OrderRecordDto" preserve="all"/>
+    <type fullname="Homm3.Network.CreateOrderResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.CreateOrderRequestDto" preserve="all"/>
+    <type fullname="Homm3.Network.GiftSendRequestDto" preserve="all"/>
+    <type fullname="Homm3.Network.PaymentWebhookDto" preserve="all"/>
     <type fullname="Homm3.Network.TravelogueVolumeDto" preserve="all"/>
     <type fullname="Homm3.Network.TravelogueStateResponseDto" preserve="all"/>
     <type fullname="Homm3.Network.PveTemplateCreateDto" preserve="all"/>

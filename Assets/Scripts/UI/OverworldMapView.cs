@@ -132,11 +132,14 @@ namespace Homm3.UI
             Stretch(txtRt, new Vector2(0.04f, 0.04f), new Vector2(0.96f, 0.96f));
             var txt = txtGo.AddComponent<Text>();
             txt.font = _font;
-            txt.fontSize = 18;
+            txt.fontSize = 19;
             txt.fontStyle = FontStyle.Bold;
             txt.color = Color.white;
             txt.alignment = TextAnchor.MiddleCenter;
             txt.raycastTarget = false;
+            var outl = txtGo.AddComponent<Outline>();
+            outl.effectColor = new Color(0.08f, 0.08f, 0.06f, 0.88f);
+            outl.effectDistance = new Vector2(1.2f, -1.2f);
 
             _nodeButtons[node.node_id] = btn;
             _nodeLabels[node.node_id] = txt;

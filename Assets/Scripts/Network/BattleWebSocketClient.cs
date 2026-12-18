@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using UnityEngine;
 #if !UNITY_WEBGL || UNITY_EDITOR
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
@@ -33,6 +34,7 @@ namespace Homm3.Network
         public event Action<BattleMessageEnvelopeDto> OnEnvelopeReceived;
         public event Action<string> OnError;
         private bool _connected;
+        public bool IsConnected => _connected;
 
         public void Connect(string wsBaseUrl, string battleTicket)
         {
@@ -107,11 +109,19 @@ namespace Homm3.Network
                 _connected = true;
                 _incoming.Enqueue("{\"type\":\"__local_open\"}");
                 var buf = new byte[16384];
+                using var ms = new MemoryStream(16384);
                 while (_nativeSocket != null && _nativeSocket.State == WebSocketState.Open && !_cts.IsCancellationRequested)
                 {
-                    var res = await _nativeSocket.ReceiveAsync(new ArraySegment<byte>(buf), _cts.Token);
-                    if (res.MessageType == WebSocketMessageType.Close) break;
-                    string msg = Encoding.UTF8.GetString(buf, 0, res.Count);
+                    ms.SetLength(0);
+                    WebSocketReceiveResult res;
+                    do
+                    {
+                        res = await _nativeSocket.ReceiveAsync(new ArraySegment<byte>(buf), _cts.Token);
+                        if (res.MessageType == WebSocketMessageType.Close) return;
+                        if (res.Count > 0) ms.Write(buf, 0, res.Count);
+                    }
+                    while (!res.EndOfMessage);
+                    string msg = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
                     _incoming.Enqueue(msg);
                 }
             }
