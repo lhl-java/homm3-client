@@ -1,0 +1,23 @@
+<linker>
+  <!-- Preserve only flat JsonUtility DTO types so IL2CPP High stripping removes unused code -->
+  <assembly fullname="Homm3.Runtime">
+    <type fullname="Homm3.Network.LoginRequestDto" preserve="all"/>
+    <type fullname="Homm3.Network.PlatformPolicyDto" preserve="all"/>
+    <type fullname="Homm3.Network.LoginResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.SkuDto" preserve="all"/>
+    <type fullname="Homm3.Network.CatalogResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.BundleQuoteDto" preserve="all"/>
+    <type fullname="Homm3.Network.BundleQuoteResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.PveTemplateCreateDto" preserve="all"/>
+    <type fullname="Homm3.Network.PveTemplateDto" preserve="all"/>
+    <type fullname="Homm3.Network.PveTemplateResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.RoomRecordDto" preserve="all"/>
+    <type fullname="Homm3.Network.CreateRoomResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.HexUnitDto" preserve="all"/>
+    <type fullname="Homm3.Network.MacroDirectiveDto" preserve="all"/>
+    <type fullname="Homm3.Network.BattleEventDto" preserve="all"/>
+    <type fullname="Homm3.Network.RoomSnapshotDto" preserve="all"/>
+    <type fullname="Homm3.Network.BattleMessageEnvelopeDto" preserve="all"/>
+    <type fullname="Homm3.Network.BattleActionDto" preserve="all"/>
+  </assembly>
+</linker>
