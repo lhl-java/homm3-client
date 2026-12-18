@@ -23,6 +23,7 @@
     <type fullname="Homm3.Network.HazardZoneDto" preserve="all"/>
     <type fullname="Homm3.Network.LevelChoiceDto" preserve="all"/>
     <type fullname="Homm3.Network.CurioItemDto" preserve="all"/>
+    <type fullname="Homm3.Network.TownBuildingDto" preserve="all"/>
     <type fullname="Homm3.Network.HexUnitDto" preserve="all"/>
     <type fullname="Homm3.Network.MacroDirectiveDto" preserve="all"/>
     <type fullname="Homm3.Network.BattleEventDto" preserve="all"/>

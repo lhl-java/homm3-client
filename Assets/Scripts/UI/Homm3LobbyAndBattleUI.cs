@@ -1,4 +1,6 @@
+using System;
 using System.Text;
+using Homm3.Audio;
 using Homm3.Combat;
 using Homm3.Network;
 using Homm3.Platform;
@@ -31,6 +33,7 @@ namespace Homm3.UI
         private PlatformHttpClient _http;
         private BattleWebSocketClient _ws;
         private CombatJuiceController _juice;
+        private ProceduralSfxPlayer _sfx;
         private ConsoleGamepadNavigator _gamepadNav;
         private RuntimeArtLoader _art;
         private Font _font;
@@ -46,6 +49,15 @@ namespace Homm3.UI
         private Text _infoModalTitle;
         private Text _infoModalBody;
         private GameObject _pveWorkshopModal;
+        private GameObject _townModal;
+        private Text _townGoldText;
+        private readonly Button[] _townBuildBtns = new Button[4];
+        private readonly Text[] _townBuildLabels = new Text[4];
+        private GameObject _curioModal;
+        private Text _curioGoldText;
+        private readonly Button[] _curioBtns = new Button[3];
+        private readonly Text[] _curioLabels = new Text[3];
+        private GameObject _emotePopup;
         private GameObject _levelUpModal;
         private GameObject _settlementModal;
         private Text _settlementText;
@@ -56,6 +68,9 @@ namespace Homm3.UI
         private Text _lobbyStatusText;
         private Text _factionDescText;
         private Text _onlineRoomsText;
+        private readonly Button[] _roomCardBtns = new Button[4];
+        private readonly Text[] _roomCardLabels = new Text[4];
+        private readonly string[] _roomCardIds = new string[4];
         private InputField _roomCodeInput;
         private InputField _serverUrlInput;
 
@@ -70,6 +85,9 @@ namespace Homm3.UI
         private Text _matchTopHudText;
         private Text _matchHintText;
         private Text _bossBarkText;
+        private Text _unitInspectorText;
+        private Text _endTurnBtnLabel;
+        private Text _muteBtnLabel;
         private Text _levelUpPromptText;
         private readonly Button[] _talentPickBtns = new Button[3];
         private readonly Text[] _talentPickLabels = new Text[3];
@@ -80,8 +98,10 @@ namespace Homm3.UI
         private string _activeRoomId = "";
         private string _lastTemplateCode = "";
         private string _localPlayerId = "";
+        private string _lastPhase = "";
         private RoomSnapshotDto _lastSnap;
         private bool _showingOverworld;
+        private float _turnTickAccum;
 
         private void Awake()
         {
@@ -89,12 +109,22 @@ namespace Homm3.UI
             _http = gameObject.AddComponent<PlatformHttpClient>();
             _ws = gameObject.AddComponent<BattleWebSocketClient>();
             _juice = gameObject.AddComponent<CombatJuiceController>();
+            _sfx = gameObject.AddComponent<ProceduralSfxPlayer>();
             _gamepadNav = gameObject.AddComponent<ConsoleGamepadNavigator>();
             _art = gameObject.AddComponent<RuntimeArtLoader>();
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
             EnsureEventSystem();
             BuildFullUI();
+        }
+
+        private void Update()
+        {
+            if (_lastSnap == null || _lastSnap.phase == "settled" || _endTurnBtnLabel == null) return;
+            _turnTickAccum += Time.unscaledDeltaTime;
+            if (_turnTickAccum < 0.5f) return;
+            _turnTickAccum = 0f;
+            UpdateEndTurnLabel(_lastSnap);
         }
 
         private void OnEnable()
@@ -141,11 +171,31 @@ namespace Homm3.UI
             });
         }
 
+        private static string DetectDefaultPlatformUrl()
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(Application.absoluteURL) && Application.absoluteURL.StartsWith("http"))
+                {
+                    var uri = new Uri(Application.absoluteURL);
+                    string scheme = uri.Scheme;
+                    if (uri.Port == 8088)
+                        return $"{scheme}://{uri.Host}:18080";
+                    if (uri.Port == 80 || uri.Port == 443)
+                        return $"{scheme}://{uri.Host}";
+                }
+            }
+            catch { }
+            return "http://127.0.0.1:18080";
+        }
+
         private void ApplyServerUrlFromInput()
         {
             if (_serverUrlInput == null || string.IsNullOrWhiteSpace(_serverUrlInput.text)) return;
             string pUrl = _serverUrlInput.text.Trim().TrimEnd('/');
-            string bUrl = pUrl.Contains(":8080") ? pUrl.Replace(":8080", ":8090") : pUrl;
+            string bUrl = pUrl;
+            if (pUrl.Contains(":18080")) bUrl = pUrl.Replace(":18080", ":18090");
+            else if (pUrl.Contains(":8080")) bUrl = pUrl.Replace(":8080", ":8090");
             _http.SetBaseUrls(pUrl, bUrl);
         }
 
@@ -183,19 +233,71 @@ namespace Homm3.UI
             ApplyServerUrlFromInput();
             _http.ListActiveBattleRooms((res, err) =>
             {
+                for (int i = 0; i < _roomCardBtns.Length; i++)
+                {
+                    _roomCardIds[i] = "";
+                    if (_roomCardBtns[i] != null) _roomCardBtns[i].gameObject.SetActive(false);
+                }
                 if (_onlineRoomsText == null) return;
                 if (err != null || res == null || res.rooms == null || res.rooms.Length == 0)
                 {
-                    _onlineRoomsText.text = "当前暂无活跃房间：点击上方【创建PVE共斗】或【创建PVP对决】立即开黑！";
+                    _onlineRoomsText.text = "当前暂无活跃房间：点击【一键快速开黑】或【创建房间】立即开局！";
                     return;
                 }
-                var sb = new StringBuilder("【在线联机房间（输入房号即可加入）】\n");
-                for (int i = 0; i < res.rooms.Length && i < 4; i++)
+                _onlineRoomsText.text = $"发现 {res.rooms.Length} 个在线房间（点击下方卡片直接加入）：";
+                int shown = 0;
+                for (int i = 0; i < res.rooms.Length && shown < _roomCardBtns.Length; i++)
                 {
                     var rm = res.rooms[i];
-                    sb.AppendLine($"• {rm.room_id} | {rm.mode} | 第{rm.round}回合 | 模板:{(string.IsNullOrEmpty(rm.template_code) ? "标准" : rm.template_code)}");
+                    if (rm.phase == "settled") continue;
+                    _roomCardIds[shown] = rm.room_id;
+                    if (_roomCardBtns[shown] != null) _roomCardBtns[shown].gameObject.SetActive(true);
+                    if (_roomCardLabels[shown] != null)
+                        _roomCardLabels[shown].text = $"加入 {rm.room_id} | {rm.mode} | {Mathf.Max(1, rm.player_count)}人 | 第{rm.round}回合{(string.IsNullOrEmpty(rm.template_code) ? "" : " · 码:" + rm.template_code)}";
+                    shown++;
                 }
-                _onlineRoomsText.text = sb.ToString();
+                if (shown == 0)
+                    _onlineRoomsText.text = "现有房间已结束：点击【一键快速开黑】立即开启新战局！";
+            });
+        }
+
+        private void OnClickQuickMatch(string mode)
+        {
+            ApplyServerUrlFromInput();
+            if (string.IsNullOrEmpty(_http.SessionToken)) { SignInPlatform(); return; }
+            _sfx.Play(SfxKind.Tap);
+            _http.ListActiveBattleRooms((res, err) =>
+            {
+                if (err == null && res != null && res.rooms != null)
+                {
+                    for (int i = 0; i < res.rooms.Length; i++)
+                    {
+                        var rm = res.rooms[i];
+                        if (rm.phase != "settled" && rm.mode == mode && rm.player_count < 4)
+                        {
+                            JoinRoomById(rm.room_id);
+                            return;
+                        }
+                    }
+                }
+                OnClickCreateMatch(mode);
+            });
+        }
+
+        private void JoinRoomById(string roomId)
+        {
+            if (string.IsNullOrEmpty(roomId)) return;
+            ApplyServerUrlFromInput();
+            if (string.IsNullOrEmpty(_http.SessionToken)) { SignInPlatform(); return; }
+            _sfx.Play(SfxKind.Tap);
+            _http.JoinRoom(roomId, (res, err) =>
+            {
+                if (err != null || res == null || !res.ok)
+                {
+                    SetStatus("加入房间失败: " + err);
+                    return;
+                }
+                EnterOnlineRoom(res);
             });
         }
 
@@ -288,10 +390,15 @@ namespace Homm3.UI
 
             if (_matchTopHudText != null)
             {
-                string feverStr = sn.fever_rounds_left > 0 ? $"狂潮生效({sn.fever_rounds_left}回合!)" : $"狂潮 {sn.fever_streak}/5";
-                _matchTopHudText.text = $"房:{sn.room_id} | Lv.{lv} | 第{sn.round}回合 | 金元宝 {sn.match_gold}(+{sn.gold_per_round}) | 法力 {mana}/{maxMana} | {feverStr}";
+                string feverStr = sn.fever_rounds_left > 0 ? $"狂潮({sn.fever_rounds_left}回!)" : $"狂潮{sn.fever_streak}/5";
+                string stageStr = sn.encounter_stage == 1 ? "妖卫营先锋" : "年兽决战";
+                _matchTopHudText.text = $"房:{sn.room_id}({Mathf.Max(1, sn.player_count)}人) | Lv.{lv} | R{sn.round} | 金{sn.match_gold}(+{sn.gold_per_round}) | 蓝{mana}/{maxMana} | {feverStr} | {stageStr}";
             }
-            if (sn.macro_directive != null && !string.IsNullOrEmpty(sn.macro_directive.boss_bark) && _bossBarkText != null)
+            if (!string.IsNullOrEmpty(sn.last_emote) && _bossBarkText != null && sn.recent_events != null && sn.recent_events.Length > 0 && sn.recent_events[sn.recent_events.Length - 1].type == "emote")
+            {
+                _bossBarkText.text = "【队友信号】" + sn.last_emote;
+            }
+            else if (sn.macro_directive != null && !string.IsNullOrEmpty(sn.macro_directive.boss_bark) && _bossBarkText != null)
             {
                 _bossBarkText.text = $"慢脑军师({sn.macro_directive.source}): 「{sn.macro_directive.boss_bark}」";
             }
@@ -300,6 +407,16 @@ namespace Homm3.UI
                 var lastEv = sn.recent_events[sn.recent_events.Length - 1];
                 SetMatchHint(lastEv.detail);
             }
+
+            // Auto-switch view when server transitions phase (e.g. Camp Cleared -> Overworld Sync)
+            if (sn.phase != _lastPhase)
+            {
+                _lastPhase = sn.phase;
+                if (sn.phase == "overworld_sync") ToggleOverworldHex(true);
+            }
+
+            UpdateEndTurnLabel(sn);
+            RefreshTownAndCurioModals(sn);
 
             _overworldView.ApplySnapshot(sn);
             _hexBoardView.ApplySnapshot(sn, _localPlayerId);
@@ -343,12 +460,74 @@ namespace Homm3.UI
             return sn.overworld_heroes.Length > 0 ? sn.overworld_heroes[0] : null;
         }
 
+        private void UpdateEndTurnLabel(RoomSnapshotDto sn)
+        {
+            if (_endTurnBtnLabel == null || sn == null) return;
+            int total = Mathf.Max(1, sn.player_count);
+            int ready = sn.ready_players != null ? sn.ready_players.Length : 0;
+            int secLeft = 0;
+            if (sn.turn_deadline_ms > 0)
+            {
+                long remMs = sn.turn_deadline_ms - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                secLeft = Mathf.Clamp((int)(remMs / 1000L), 0, 99);
+            }
+            _endTurnBtnLabel.text = total > 1
+                ? $"结束回合({ready}/{total}·{secLeft}s)"
+                : "结束回合(AI行动)";
+        }
+
+        private void RefreshTownAndCurioModals(RoomSnapshotDto sn)
+        {
+            if (sn == null) return;
+            if (_townGoldText != null)
+                _townGoldText.text = $"仙山主城建设与募兵 | 当前金元宝: {sn.match_gold}（每回合 +{sn.gold_per_round}）";
+            if (sn.town_buildings != null)
+            {
+                for (int i = 0; i < _townBuildBtns.Length && i < sn.town_buildings.Length; i++)
+                {
+                    var b = sn.town_buildings[i];
+                    if (_townBuildLabels[i] != null)
+                        _townBuildLabels[i].text = b.built ? $"【已建✓】{b.name}\n{b.effect}" : $"{b.name} ({b.cost}金)\n{b.effect}";
+                    if (_townBuildBtns[i] != null)
+                        _townBuildBtns[i].interactable = !b.built && sn.match_gold >= b.cost;
+                }
+            }
+            if (_curioGoldText != null)
+                _curioGoldText.text = $"新春奇货摊（零战力外带 · 仅当局生效）| 当前金元宝: {sn.match_gold}";
+            if (sn.curio_shop != null)
+            {
+                for (int i = 0; i < _curioBtns.Length && i < sn.curio_shop.Length; i++)
+                {
+                    var c = sn.curio_shop[i];
+                    if (_curioLabels[i] != null)
+                        _curioLabels[i].text = $"{c.name}\n费用: {c.cost} 金元宝";
+                    if (_curioBtns[i] != null)
+                        _curioBtns[i].interactable = sn.match_gold >= c.cost;
+                }
+            }
+        }
+
+        private void UpdateUnitInspector(HexUnitDto u)
+        {
+            if (_unitInspectorText == null) return;
+            if (u == null)
+            {
+                _unitInspectorText.text = "点击任意六边形己方兵堆：绿格移动 · 红格攻击 · 破绽反击 +35% 暴击";
+                return;
+            }
+            string st = u.defending ? "防御+35%" : (u.waiting ? "蓄势+10%暴" : (u.has_acted ? "已行动" : "可行动"));
+            _unitInspectorText.text = $"选中【{u.name}】x{Mathf.Max(1, u.stack_count)} | 血 {u.hp}/{u.max_hp} | 攻 {u.attack} 防 {u.defense} 暴 {(int)(u.crit_rate * 100)}% | 移 {u.move_range} 射 {u.attack_range} | {st}";
+        }
+
         private void ShowLobbyScreen()
         {
             _lobbyScreen.SetActive(true);
             _matchScreen.SetActive(false);
             _infoModal.SetActive(false);
             _pveWorkshopModal.SetActive(false);
+            if (_townModal != null) _townModal.SetActive(false);
+            if (_curioModal != null) _curioModal.SetActive(false);
+            if (_emotePopup != null) _emotePopup.SetActive(false);
             _levelUpModal.SetActive(false);
             _settlementModal.SetActive(false);
         }
@@ -477,6 +656,9 @@ namespace Homm3.UI
             BuildMatchScreen(safeGo.transform);
             BuildInfoModal(safeGo.transform);
             BuildPveWorkshopModal(safeGo.transform);
+            BuildTownModal(safeGo.transform);
+            BuildCurioModal(safeGo.transform);
+            BuildEmotePopup(safeGo.transform);
             BuildLevelUpModal(safeGo.transform);
             BuildSettlementModal(safeGo.transform);
         }
@@ -501,7 +683,7 @@ namespace Homm3.UI
             var title = CreateLabel("Title", card.transform, "仙境英雄志 · 道家Q版春节多人联机战棋手游", 36, ColJadeDark, TextAnchor.MiddleLeft);
             Stretch(title.rectTransform, new Vector2(0.03f, 0.87f), new Vector2(0.65f, 0.97f));
 
-            _serverUrlInput = CreateInputField("ServerUrlInput", card.transform, "http://127.0.0.1:8080", "平台服地址 (LAN/公网)");
+            _serverUrlInput = CreateInputField("ServerUrlInput", card.transform, DetectDefaultPlatformUrl(), "平台服地址 (LAN/公网)");
             Stretch(_serverUrlInput.GetComponent<RectTransform>(), new Vector2(0.66f, 0.88f), new Vector2(0.86f, 0.96f));
             var btnReLogin = CreateButton("BtnReconnect", card.transform, "连接/登录", ColJadeMid, SignInPlatform);
             Stretch(btnReLogin.GetComponent<RectTransform>(), new Vector2(0.87f, 0.88f), new Vector2(0.97f, 0.96f));
@@ -538,14 +720,27 @@ namespace Homm3.UI
             var btnRefRooms = CreateButton("BtnRefreshRooms", card.transform, "刷新房间列表", ColJadeMid, RefreshOnlineRooms);
             Stretch(btnRefRooms.GetComponent<RectTransform>(), new Vector2(0.84f, 0.56f), new Vector2(0.97f, 0.64f));
 
-            var modeBar = CreateHBar("ModeRow", card.transform, new Vector2(0.35f, 0.44f), new Vector2(0.97f, 0.54f), 14f);
-            CreateButton("BtnCoop", modeBar.transform, "创建 PVE 双脑联机共斗 (1-4人)", ColJadeDark, () => OnClickCreateMatch("pve_coop"));
-            CreateButton("BtnPvp", modeBar.transform, "创建 PVP 仙宗联机对决 (1v1/2v2)", ColCrimson, () => OnClickCreateMatch("pvp_duel"));
+            var modeBar = CreateHBar("ModeRow", card.transform, new Vector2(0.35f, 0.44f), new Vector2(0.97f, 0.54f), 12f);
+            CreateButton("BtnQuickCoop", modeBar.transform, "一键快速开黑 (PVE)", ColGold, () => OnClickQuickMatch("pve_coop"));
+            CreateButton("BtnCoop", modeBar.transform, "创建 PVE 共斗房", ColJadeDark, () => OnClickCreateMatch("pve_coop"));
+            CreateButton("BtnPvp", modeBar.transform, "创建 PVP 对决 (1v1/2v2)", ColCrimson, () => OnClickCreateMatch("pvp_duel"));
 
-            var roomListPanel = CreatePanel("OnlineRoomsBox", card.transform, new Color(1f, 0.99f, 0.95f, 0.88f));
-            Stretch(roomListPanel.GetComponent<RectTransform>(), new Vector2(0.35f, 0.20f), new Vector2(0.97f, 0.42f));
-            _onlineRoomsText = CreateLabel("OnlineRoomsText", roomListPanel.transform, "点击【刷新房间列表】查看可加入的多人联机房...", 19, ColInk, TextAnchor.UpperLeft);
-            Stretch(_onlineRoomsText.rectTransform, new Vector2(0.03f, 0.06f), new Vector2(0.97f, 0.94f));
+            var roomListPanel = CreatePanel("OnlineRoomsBox", card.transform, new Color(1f, 0.99f, 0.95f, 0.90f));
+            Stretch(roomListPanel.GetComponent<RectTransform>(), new Vector2(0.35f, 0.19f), new Vector2(0.97f, 0.42f));
+            _onlineRoomsText = CreateLabel("OnlineRoomsText", roomListPanel.transform, "点击【刷新房间列表】查看可一键加入的多人联机房...", 18, ColJadeDark, TextAnchor.MiddleLeft);
+            Stretch(_onlineRoomsText.rectTransform, new Vector2(0.02f, 0.78f), new Vector2(0.98f, 0.98f));
+
+            for (int i = 0; i < _roomCardBtns.Length; i++)
+            {
+                int idx = i;
+                float y1 = 0.76f - i * 0.185f;
+                float y0 = y1 - 0.165f;
+                var rBtn = CreateButton($"RoomCard_{i}", roomListPanel.transform, "", ColJadeMid, () => JoinRoomById(_roomCardIds[idx]));
+                Stretch(rBtn.GetComponent<RectTransform>(), new Vector2(0.02f, y0), new Vector2(0.98f, y1));
+                rBtn.gameObject.SetActive(false);
+                _roomCardBtns[i] = rBtn;
+                _roomCardLabels[i] = rBtn.GetComponentInChildren<Text>();
+            }
 
             // Bottom Navigation Bar: Store / Trial / Gap Bundle / Travelogue / Custom 6-Char PVE Workshop
             var navBar = CreateHBar("BottomNav", card.transform, new Vector2(0.03f, 0.04f), new Vector2(0.97f, 0.16f), 14f);
@@ -572,46 +767,145 @@ namespace Homm3.UI
             _overworldView.Initialize(_art, _font);
             _overworldView.OnActionRequested += SendBattleAction;
             _overworldView.OnRequestOpenHexBattle += () => ToggleOverworldHex(false);
+            _overworldView.OnRequestOpenTown += () => { if (_townModal != null) _townModal.SetActive(true); RefreshTownAndCurioModals(_lastSnap); };
+            _overworldView.OnRequestOpenCurio += () => { if (_curioModal != null) _curioModal.SetActive(true); RefreshTownAndCurioModals(_lastSnap); };
 
             var hexGo = new GameObject("HexBoardView");
             hexGo.transform.SetParent(_matchScreen.transform, false);
             Stretch(hexGo.AddComponent<RectTransform>(), Vector2.zero, Vector2.one);
             _hexBoardView = hexGo.AddComponent<HexBoardView>();
-            _hexBoardView.Initialize(_art, _juice, _font);
+            _hexBoardView.Initialize(_art, _juice, _sfx, _font);
             _hexBoardView.OnActionRequested += SendBattleAction;
             _hexBoardView.OnSelectionHintChanged += SetMatchHint;
+            _hexBoardView.OnUnitSelected += UpdateUnitInspector;
 
             // Top HUD Strip
-            var topBar = CreatePanel("MatchTopHud", _matchScreen.transform, new Color(0.08f, 0.22f, 0.17f, 0.90f));
+            var topBar = CreatePanel("MatchTopHud", _matchScreen.transform, new Color(0.08f, 0.22f, 0.17f, 0.92f));
             Stretch(topBar.GetComponent<RectTransform>(), new Vector2(0f, 0.91f), Vector2.one);
 
-            _matchTopHudText = CreateLabel("TopHudTxt", topBar.transform, "联机战局加载中...", 21, Color.white, TextAnchor.MiddleLeft);
-            Stretch(_matchTopHudText.rectTransform, new Vector2(0.02f, 0.1f), new Vector2(0.64f, 0.9f));
+            _matchTopHudText = CreateLabel("TopHudTxt", topBar.transform, "联机战局加载中...", 19, Color.white, TextAnchor.MiddleLeft);
+            Stretch(_matchTopHudText.rectTransform, new Vector2(0.015f, 0.1f), new Vector2(0.56f, 0.9f));
 
-            var topBtns = CreateHBar("TopSwitchBtns", topBar.transform, new Vector2(0.65f, 0.12f), new Vector2(0.99f, 0.88f), 8f);
-            CreateButton("BtnToOverworld", topBtns.transform, "大地图探索", ColGold, () => ToggleOverworldHex(true));
-            CreateButton("BtnToHex", topBtns.transform, "六边形战棋", ColJadeMid, () => ToggleOverworldHex(false));
-            CreateButton("BtnQuickSave", topBtns.transform, "暂存续局", ColJadeDark, () => _http.QuickSaveRoom(_activeRoomId, (ok, m) => SetMatchHint(ok ? "战局已云端暂存，可随时续局！" : "暂存提示: " + m)));
+            var topBtns = CreateHBar("TopSwitchBtns", topBar.transform, new Vector2(0.57f, 0.12f), new Vector2(0.99f, 0.88f), 6f);
+            CreateButton("BtnToOverworld", topBtns.transform, "大地图", ColGold, () => ToggleOverworldHex(true));
+            CreateButton("BtnToHex", topBtns.transform, "六角战棋", ColJadeMid, () => ToggleOverworldHex(false));
+            CreateButton("BtnTownTop", topBtns.transform, "仙山主城", ColJadeDark, () => { _townModal.SetActive(true); RefreshTownAndCurioModals(_lastSnap); });
+            var muteBtn = CreateButton("BtnMute", topBtns.transform, "音效:开", ColJadeMid, () => { _sfx.ToggleMute(); if (_muteBtnLabel != null) _muteBtnLabel.text = _sfx.Muted ? "音效:关" : "音效:开"; });
+            _muteBtnLabel = muteBtn.GetComponentInChildren<Text>();
+            CreateButton("BtnQuickSave", topBtns.transform, "暂存", ColJadeDark, () => _http.QuickSaveRoom(_activeRoomId, (ok, m) => SetMatchHint(ok ? "战局已云端暂存，可随时续局！" : "暂存提示: " + m)));
             CreateButton("BtnLeaveMatch", topBtns.transform, "回大厅", ColCrimson, () => { _ws.Disconnect(); _activeRoomId = ""; ShowLobbyScreen(); RefreshOnlineRooms(); });
 
             // Boss Bark + Live Hint Strip
-            var barkStrip = CreatePanel("BarkStrip", _matchScreen.transform, new Color(0.97f, 0.94f, 0.86f, 0.88f));
-            Stretch(barkStrip.GetComponent<RectTransform>(), new Vector2(0.04f, 0.855f), new Vector2(0.96f, 0.905f));
-            _bossBarkText = CreateLabel("BossBark", barkStrip.transform, "慢脑军师待命：点击己方兵堆 -> 绿色六边形移动 / 红色目标攻击", 19, ColCrimson, TextAnchor.MiddleLeft);
-            Stretch(_bossBarkText.rectTransform, new Vector2(0.02f, 0f), new Vector2(0.55f, 1f));
-            _matchHintText = CreateLabel("HintTxt", barkStrip.transform, "点击己方单位开始布阵", 18, ColInk, TextAnchor.MiddleRight);
-            Stretch(_matchHintText.rectTransform, new Vector2(0.56f, 0f), new Vector2(0.98f, 1f));
+            var barkStrip = CreatePanel("BarkStrip", _matchScreen.transform, new Color(0.97f, 0.94f, 0.86f, 0.90f));
+            Stretch(barkStrip.GetComponent<RectTransform>(), new Vector2(0.03f, 0.855f), new Vector2(0.97f, 0.905f));
+            _bossBarkText = CreateLabel("BossBark", barkStrip.transform, "慢脑军师待命：点击己方兵堆 -> 绿色六边形移动 / 红色目标攻击", 18, ColCrimson, TextAnchor.MiddleLeft);
+            Stretch(_bossBarkText.rectTransform, new Vector2(0.02f, 0f), new Vector2(0.53f, 1f));
+            _matchHintText = CreateLabel("HintTxt", barkStrip.transform, "点击己方单位开始布阵", 17, ColInk, TextAnchor.MiddleRight);
+            Stretch(_matchHintText.rectTransform, new Vector2(0.54f, 0f), new Vector2(0.98f, 1f));
+
+            // Selected Unit Inspector Strip (right above bottom thumb bar)
+            var inspStrip = CreatePanel("UnitInspectorStrip", _matchScreen.transform, new Color(0.11f, 0.28f, 0.21f, 0.86f));
+            Stretch(inspStrip.GetComponent<RectTransform>(), new Vector2(0.03f, 0.12f), new Vector2(0.97f, 0.155f));
+            _unitInspectorText = CreateLabel("UnitInspectorTxt", inspStrip.transform, "点击己方兵堆查看攻防属性、五行克制与剩余行动状态", 17, new Color(1f, 0.95f, 0.78f, 1f), TextAnchor.MiddleCenter);
+            Stretch(_unitInspectorText.rectTransform, new Vector2(0.02f, 0f), new Vector2(0.98f, 1f));
 
             // Bottom Thumb-Friendly Mobile Combat & Spell Bar
-            var botPanel = CreatePanel("MatchBottomBar", _matchScreen.transform, new Color(0.09f, 0.24f, 0.18f, 0.92f));
-            Stretch(botPanel.GetComponent<RectTransform>(), Vector2.zero, new Vector2(1f, 0.12f));
-            var botBar = CreateHBar("CombatBtns", botPanel.transform, new Vector2(0.02f, 0.14f), new Vector2(0.98f, 0.86f), 10f);
-            CreateButton("SpFire", botBar.transform, "离火焚阵(25蓝)", ColCrimson, () => _hexBoardView.SetSpellTargetMode("spell_fire_rain"));
-            CreateButton("SpHeal", botBar.transform, "甘露救人(20蓝)", ColJadeMid, () => _hexBoardView.SetSpellTargetMode("spell_jade_heal"));
-            CreateButton("SpThunder", botBar.transform, "九霄引雷(30蓝)", ColGold, () => SendBattleAction(new BattleActionDto { type = "cast_spell", skill_id = "spell_thunder_chain" }));
-            CreateButton("BtnCurio", botBar.transform, "奇货摊暴击符(120金)", ColJadeDark, () => SendBattleAction(new BattleActionDto { type = "buy_curio", item_id = "curio_crit_scroll" }));
-            CreateButton("BtnAltar", botBar.transform, "祈福祭坛(-20%血)", ColGold, () => SendBattleAction(new BattleActionDto { type = "altar_sacrifice" }));
-            CreateButton("BtnEndTurn", botBar.transform, "结束回合(AI行动)", ColCrimson, () => SendBattleAction(new BattleActionDto { type = "end_turn" }));
+            var botPanel = CreatePanel("MatchBottomBar", _matchScreen.transform, new Color(0.09f, 0.24f, 0.18f, 0.94f));
+            Stretch(botPanel.GetComponent<RectTransform>(), Vector2.zero, new Vector2(1f, 0.118f));
+            var botBar = CreateHBar("CombatBtns", botPanel.transform, new Vector2(0.01f, 0.14f), new Vector2(0.99f, 0.86f), 6f);
+            CreateButton("SpFire", botBar.transform, "离火(25蓝)", ColCrimson, () => { _sfx.Play(SfxKind.SpellFire); _hexBoardView.SetSpellTargetMode("spell_fire_rain"); });
+            CreateButton("SpHeal", botBar.transform, "甘露(20蓝)", ColJadeMid, () => _hexBoardView.SetSpellTargetMode("spell_jade_heal"));
+            CreateButton("SpThunder", botBar.transform, "引雷(30蓝)", ColGold, () => { _sfx.Play(SfxKind.SpellThunder); SendBattleAction(new BattleActionDto { type = "cast_spell", skill_id = "spell_thunder_chain" }); });
+            CreateButton("BtnDefend", botBar.transform, "防御+35%", ColJadeDark, () => SendBattleAction(new BattleActionDto { type = "defend", unit_id = _hexBoardView.SelectedUnitId }));
+            CreateButton("BtnWait", botBar.transform, "蓄势+10%暴", ColJadeMid, () => SendBattleAction(new BattleActionDto { type = "wait", unit_id = _hexBoardView.SelectedUnitId }));
+            CreateButton("BtnAutoTurn", botBar.transform, "一键托管", ColGold, () => SendBattleAction(new BattleActionDto { type = "auto_turn" }));
+            CreateButton("BtnCurio", botBar.transform, "奇货/祭坛", ColJadeDark, () => { _curioModal.SetActive(true); RefreshTownAndCurioModals(_lastSnap); });
+            CreateButton("BtnEmote", botBar.transform, "战术表情", ColJadeMid, () => _emotePopup.SetActive(!_emotePopup.activeSelf));
+            var endBtn = CreateButton("BtnEndTurn", botBar.transform, "结束回合", ColCrimson, () => SendBattleAction(new BattleActionDto { type = "end_turn" }));
+            _endTurnBtnLabel = endBtn.GetComponentInChildren<Text>();
+        }
+
+        private void BuildTownModal(Transform parent)
+        {
+            _townModal = CreatePanel("TownModal", parent, ColOverlay);
+            Stretch(_townModal.GetComponent<RectTransform>(), Vector2.zero, Vector2.one);
+            var box = CreatePanel("Box", _townModal.transform, ColParchment);
+            Stretch(box.GetComponent<RectTransform>(), new Vector2(0.14f, 0.14f), new Vector2(0.86f, 0.86f));
+
+            _townGoldText = CreateLabel("TownTitle", box.transform, "仙山主城建设与募兵", 24, ColJadeDark, TextAnchor.MiddleLeft);
+            Stretch(_townGoldText.rectTransform, new Vector2(0.04f, 0.84f), new Vector2(0.80f, 0.95f));
+            var closeBtn = CreateButton("CloseTown", box.transform, "关闭", ColCrimson, () => _townModal.SetActive(false));
+            Stretch(closeBtn.GetComponent<RectTransform>(), new Vector2(0.84f, 0.85f), new Vector2(0.96f, 0.94f));
+
+            string[] ids = { "fortune_hall", "spell_tower", "barracks_lv2", "bastion_wall" };
+            for (int i = 0; i < 4; i++)
+            {
+                string bid = ids[i];
+                int col = i % 2;
+                int row = i / 2;
+                float x0 = col == 0 ? 0.04f : 0.52f;
+                float x1 = col == 0 ? 0.48f : 0.96f;
+                float y1 = row == 0 ? 0.80f : 0.54f;
+                float y0 = y1 - 0.22f;
+                var btn = CreateButton("Build_" + bid, box.transform, bid, ColJadeDark, () => SendBattleAction(new BattleActionDto { type = "build_town", building_id = bid }));
+                Stretch(btn.GetComponent<RectTransform>(), new Vector2(x0, y0), new Vector2(x1, y1));
+                _townBuildBtns[i] = btn;
+                _townBuildLabels[i] = btn.GetComponentInChildren<Text>();
+            }
+
+            var recBar = CreateHBar("RecruitBar", box.transform, new Vector2(0.04f, 0.07f), new Vector2(0.96f, 0.23f), 14f);
+            CreateButton("RecMain", recBar.transform, "主城募兵 · 补充主将 (100金)", ColGold, () => SendBattleAction(new BattleActionDto { type = "recruit_stack", unit_id = "hero_" + _localPlayerId }));
+            CreateButton("RecRanged", recBar.transform, "主城募兵 · 补充远程 (100金)", ColJadeMid, () => SendBattleAction(new BattleActionDto { type = "recruit_stack", unit_id = "hero_" + _localPlayerId + "_ranged" }));
+            CreateButton("RecFront", recBar.transform, "主城募兵 · 补充前排 (100金)", ColCrimson, () => SendBattleAction(new BattleActionDto { type = "recruit_stack", unit_id = "hero_" + _localPlayerId + "_front" }));
+            _townModal.SetActive(false);
+        }
+
+        private void BuildCurioModal(Transform parent)
+        {
+            _curioModal = CreatePanel("CurioModal", parent, ColOverlay);
+            Stretch(_curioModal.GetComponent<RectTransform>(), Vector2.zero, Vector2.one);
+            var box = CreatePanel("Box", _curioModal.transform, ColParchment);
+            Stretch(box.GetComponent<RectTransform>(), new Vector2(0.16f, 0.20f), new Vector2(0.84f, 0.80f));
+
+            _curioGoldText = CreateLabel("CurioTitle", box.transform, "新春奇货摊 & 祈福祭坛", 24, ColJadeDark, TextAnchor.MiddleLeft);
+            Stretch(_curioGoldText.rectTransform, new Vector2(0.04f, 0.82f), new Vector2(0.80f, 0.94f));
+            var closeBtn = CreateButton("CloseCurio", box.transform, "关闭", ColCrimson, () => _curioModal.SetActive(false));
+            Stretch(closeBtn.GetComponent<RectTransform>(), new Vector2(0.84f, 0.83f), new Vector2(0.96f, 0.93f));
+
+            string[] itemIds = { "curio_crit_scroll", "curio_heal_gourd", "curio_mana_tea" };
+            for (int i = 0; i < 3; i++)
+            {
+                string cid = itemIds[i];
+                float x0 = 0.04f + i * 0.315f;
+                float x1 = x0 + 0.29f;
+                var btn = CreateButton("Curio_" + cid, box.transform, cid, ColJadeDark, () => SendBattleAction(new BattleActionDto { type = "buy_curio", item_id = cid }));
+                Stretch(btn.GetComponent<RectTransform>(), new Vector2(x0, 0.34f), new Vector2(x1, 0.76f));
+                _curioBtns[i] = btn;
+                _curioLabels[i] = btn.GetComponentInChildren<Text>();
+            }
+
+            var altarBtn = CreateButton("BtnAltarModal", box.transform, "高风险祈福祭坛：献祭主将 20% 当前血量 → 永久换取当局 +25%暴击 & +15%攻击", ColCrimson, () => SendBattleAction(new BattleActionDto { type = "altar_sacrifice" }));
+            Stretch(altarBtn.GetComponent<RectTransform>(), new Vector2(0.04f, 0.08f), new Vector2(0.96f, 0.26f));
+            _curioModal.SetActive(false);
+        }
+
+        private void BuildEmotePopup(Transform parent)
+        {
+            _emotePopup = CreatePanel("EmotePopup", parent, new Color(0.10f, 0.26f, 0.19f, 0.95f));
+            Stretch(_emotePopup.GetComponent<RectTransform>(), new Vector2(0.18f, 0.16f), new Vector2(0.82f, 0.27f));
+            var bar = CreateHBar("EmoteBtns", _emotePopup.transform, new Vector2(0.02f, 0.14f), new Vector2(0.98f, 0.86f), 8f);
+            CreateButton("Em1", bar.transform, "集火年兽!", ColCrimson, () => SendQuickEmote("focus_boss"));
+            CreateButton("Em2", bar.transform, "留怪连携!", ColGold, () => SendQuickEmote("combo_ready"));
+            CreateButton("Em3", bar.transform, "新春大吉🧧", ColJadeMid, () => SendQuickEmote("gg_spring"));
+            CreateButton("Em4", bar.transform, "漂亮暴击!", ColCrimson, () => SendQuickEmote("nice_crit"));
+            CreateButton("Em5", bar.transform, "等我加盾", ColJadeDark, () => SendQuickEmote("wait_me"));
+            _emotePopup.SetActive(false);
+        }
+
+        private void SendQuickEmote(string emoteId)
+        {
+            if (_emotePopup != null) _emotePopup.SetActive(false);
+            SendBattleAction(new BattleActionDto { type = "emote", emote_id = emoteId });
         }
 
         private void BuildInfoModal(Transform parent)

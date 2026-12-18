@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using Homm3.Audio;
 using Homm3.Combat;
 using Homm3.Network;
 using UnityEngine;
@@ -40,6 +41,7 @@ namespace Homm3.UI
 
         private RuntimeArtLoader _art;
         private CombatJuiceController _juice;
+        private ProceduralSfxPlayer _sfx;
         private Font _font;
         private Image _bgImage;
         private RectTransform _gridContainer;
@@ -54,13 +56,16 @@ namespace Homm3.UI
         private string _pendingSpellId;
         private int _lastEventCount;
 
+        public string SelectedUnitId => _selectedUnitId;
         public event Action<BattleActionDto> OnActionRequested;
         public event Action<string> OnSelectionHintChanged;
+        public event Action<HexUnitDto> OnUnitSelected;
 
-        public void Initialize(RuntimeArtLoader artLoader, CombatJuiceController juice, Font font)
+        public void Initialize(RuntimeArtLoader artLoader, CombatJuiceController juice, ProceduralSfxPlayer sfx, Font font)
         {
             _art = artLoader;
             _juice = juice;
+            _sfx = sfx;
             _font = font;
 
             var bgGo = new GameObject("ArenaBackground");
@@ -76,15 +81,15 @@ namespace Homm3.UI
             var gridGo = new GameObject("HexGrid11x7");
             gridGo.transform.SetParent(transform, false);
             _gridContainer = gridGo.AddComponent<RectTransform>();
-            // Align cleanly over the sunlit sandstone hex courtyard in the background illustration
-            Stretch(_gridContainer, new Vector2(0.06f, 0.14f), new Vector2(0.94f, 0.86f));
+            // Align cleanly above the Unit Inspector Strip and below the Boss Bark strip
+            Stretch(_gridContainer, new Vector2(0.06f, 0.165f), new Vector2(0.94f, 0.85f));
 
             BuildHexCells();
 
             var fxGo = new GameObject("DamagePopLayer");
             fxGo.transform.SetParent(transform, false);
             _fxLayer = fxGo.AddComponent<RectTransform>();
-            Stretch(_fxLayer, new Vector2(0.06f, 0.14f), new Vector2(0.94f, 0.86f));
+            Stretch(_fxLayer, new Vector2(0.06f, 0.165f), new Vector2(0.94f, 0.85f));
         }
 
         public void SetSpellTargetMode(string spellId)
@@ -104,25 +109,36 @@ namespace Homm3.UI
             _snap = snap;
             _localPlayerId = localPlayerId;
 
-            // Auto-select first alive unit owned by local player if none selected
-            if (FindUnit(_selectedUnitId) == null || !FindUnit(_selectedUnitId).alive)
+            // Auto-select first alive unacted unit owned by local player if none selected
+            var curSel = FindUnit(_selectedUnitId);
+            if (curSel == null || !curSel.alive || (curSel.owner_id == _localPlayerId && curSel.has_acted))
             {
-                _selectedUnitId = null;
+                string fallback = curSel != null && curSel.alive ? curSel.unit_id : null;
                 if (_snap != null && _snap.units != null)
                 {
                     for (int i = 0; i < _snap.units.Length; i++)
                     {
                         var u = _snap.units[i];
-                        if (u.alive && u.owner_id == _localPlayerId)
+                        if (u.alive && u.owner_id == _localPlayerId && !u.has_acted)
                         {
-                            _selectedUnitId = u.unit_id;
+                            fallback = u.unit_id;
                             break;
                         }
                     }
+                    if (fallback == null)
+                    {
+                        for (int i = 0; i < _snap.units.Length; i++)
+                        {
+                            var u = _snap.units[i];
+                            if (u.alive && u.owner_id == _localPlayerId) { fallback = u.unit_id; break; }
+                        }
+                    }
                 }
+                _selectedUnitId = fallback;
             }
+            OnUnitSelected?.Invoke(FindUnit(_selectedUnitId));
 
-            // Spawn floating damage pops & combat juice for newly arrived combat events
+            // Spawn floating damage pops, SFX & combat juice for newly arrived combat events
             if (_snap != null && _snap.recent_events != null && _snap.recent_events.Length > 0)
             {
                 var latest = _snap.recent_events[_snap.recent_events.Length - 1];
@@ -136,13 +152,33 @@ namespace Homm3.UI
                         {
                             SpawnFloatingPop(targetU.q, targetU.r, latest.crit ? $"-{latest.value} 暴击!" : $"-{latest.value}", latest.crit ? new Color(1f, 0.85f, 0.15f) : new Color(1f, 0.35f, 0.28f));
                             if (_juice != null) _juice.TriggerFeedback(latest.crit ? JuiceTier.Large : JuiceTier.Medium);
+                            if (_sfx != null) _sfx.Play(latest.crit ? SfxKind.Crit : SfxKind.Hit);
                         }
                     }
                     else if (latest.type == "spell_heal" && !string.IsNullOrEmpty(latest.target))
                     {
                         var targetU = FindUnit(latest.target);
                         if (targetU != null)
+                        {
                             SpawnFloatingPop(targetU.q, targetU.r, $"+{latest.value} 回春", new Color(0.32f, 0.96f, 0.58f));
+                            if (_sfx != null) _sfx.Play(SfxKind.SpellHeal);
+                        }
+                    }
+                    else if (latest.type == "move" && _sfx != null)
+                    {
+                        _sfx.Play(SfxKind.Move);
+                    }
+                    else if (latest.type == "emote" && _sfx != null)
+                    {
+                        _sfx.Play(SfxKind.Emote);
+                    }
+                    else if ((latest.type == "mine_captured" || latest.type == "build_town" || latest.type == "buy_curio") && _sfx != null)
+                    {
+                        _sfx.Play(SfxKind.Coin);
+                    }
+                    else if (latest.type == "victory" && _sfx != null)
+                    {
+                        _sfx.Play(SfxKind.Victory);
                     }
                 }
             }
@@ -276,6 +312,7 @@ namespace Homm3.UI
                     if (unit != null && unit.alive)
                     {
                         cell.UnitPortrait.enabled = true;
+                        cell.UnitPortrait.color = unit.has_acted ? new Color(0.68f, 0.68f, 0.68f, 0.92f) : Color.white;
                         string spriteFile = (string.IsNullOrEmpty(unit.sprite_key) ? "hero_spring_caishen" : unit.sprite_key) + ".png";
                         var targetImg = cell.UnitPortrait;
                         _art.LoadSprite(spriteFile, sp => { if (sp != null && targetImg != null) targetImg.sprite = sp; });
@@ -286,7 +323,8 @@ namespace Homm3.UI
                         cell.HpBarFill.color = unit.team == 1 ? new Color(0.16f, 0.80f, 0.45f, 1f) : new Color(0.88f, 0.24f, 0.20f, 1f);
 
                         string elemCn = ElementToCn(unit.element);
-                        cell.BadgeText.text = $"{elemCn} x{Mathf.Max(1, unit.stack_count)}";
+                        string stateTag = unit.defending ? "[防]" : (unit.waiting ? "[蓄]" : (unit.has_acted ? "✓" : ""));
+                        cell.BadgeText.text = $"{elemCn}x{Mathf.Max(1, unit.stack_count)}{stateTag}";
 
                         if (unit.exposed_until_ms > nowMs)
                         {
@@ -341,10 +379,12 @@ namespace Homm3.UI
             var tappedUnit = FindUnitAt(q, r);
             var selected = FindUnit(_selectedUnitId);
 
-            // Tap own alive unit -> select it
+            // Tap any alive unit -> inspect it; if own unit, also select it for action
             if (tappedUnit != null && tappedUnit.alive && tappedUnit.owner_id == _localPlayerId)
             {
                 _selectedUnitId = tappedUnit.unit_id;
+                if (_sfx != null) _sfx.Play(SfxKind.Tap);
+                OnUnitSelected?.Invoke(tappedUnit);
                 OnSelectionHintChanged?.Invoke($"已选中【{tappedUnit.name}】({ElementToCn(tappedUnit.element)}) 血量 {tappedUnit.hp}/{tappedUnit.max_hp} · 移动 {tappedUnit.move_range} 格 · 射程 {tappedUnit.attack_range} 格");
                 RefreshVisuals();
                 return;

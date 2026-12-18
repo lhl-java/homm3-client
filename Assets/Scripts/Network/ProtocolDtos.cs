@@ -164,6 +164,7 @@ namespace Homm3.Network
         public string template_code;
         public int round;
         public string phase;
+        public int player_count;
     }
 
     [Serializable]
@@ -238,6 +239,16 @@ namespace Homm3.Network
     }
 
     [Serializable]
+    public sealed class TownBuildingDto
+    {
+        public string building_id;
+        public string name;
+        public int cost;
+        public string effect;
+        public bool built;
+    }
+
+    [Serializable]
     public sealed class HexUnitDto
     {
         public string unit_id;
@@ -259,8 +270,11 @@ namespace Homm3.Network
         public int max_hp;
         public int attack;
         public int defense;
+        public float crit_rate;
         public bool alive;
         public bool has_acted;
+        public bool defending;
+        public bool waiting;
         public long exposed_until_ms;
         public string last_element_hit;
         public string cosmetic_skin;
@@ -296,13 +310,20 @@ namespace Homm3.Network
         public string template_code;
         public int round;
         public string phase;
+        public int encounter_stage;
         public int winner_team;
+        public int player_count;
+        public string[] ready_players;
+        public long turn_deadline_ms;
+        public string last_emote;
         public int fever_streak;
         public int fever_rounds_left;
         public int fever_triggers;
         public int match_gold;
         public int gold_per_round;
         public string[] host_dlc_ids;
+        public TownBuildingDto[] town_buildings;
+        public string[] artifacts;
         public OverworldNodeDto[] overworld_nodes;
         public OverworldHeroDto[] overworld_heroes;
         public HexUnitDto[] units;
@@ -334,6 +355,8 @@ namespace Homm3.Network
         public string target_id;
         public string faction;
         public string node_id;
+        public string building_id;
+        public string emote_id;
         public int q;
         public int r;
         public string skill_id;

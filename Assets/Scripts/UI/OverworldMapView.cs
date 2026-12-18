@@ -16,12 +16,15 @@ namespace Homm3.UI
         private Font _font;
         private Image _mapBg;
         private RectTransform _nodesLayer;
+        private Text _summaryBanner;
         private readonly Dictionary<string, Button> _nodeButtons = new Dictionary<string, Button>();
         private readonly Dictionary<string, Text> _nodeLabels = new Dictionary<string, Text>();
         private readonly Dictionary<string, Image> _nodeBgs = new Dictionary<string, Image>();
 
         public event Action<BattleActionDto> OnActionRequested;
         public event Action OnRequestOpenHexBattle;
+        public event Action OnRequestOpenTown;
+        public event Action OnRequestOpenCurio;
 
         public void Initialize(RuntimeArtLoader art, Font font)
         {
@@ -40,12 +43,38 @@ namespace Homm3.UI
             var layerGo = new GameObject("OverworldPoiLayer");
             layerGo.transform.SetParent(transform, false);
             _nodesLayer = layerGo.AddComponent<RectTransform>();
-            Stretch(_nodesLayer, new Vector2(0.04f, 0.12f), new Vector2(0.96f, 0.88f));
+            Stretch(_nodesLayer, new Vector2(0.04f, 0.16f), new Vector2(0.96f, 0.84f));
+
+            var sumGo = new GameObject("OverworldSummaryBanner");
+            sumGo.transform.SetParent(transform, false);
+            Stretch(sumGo.AddComponent<RectTransform>(), new Vector2(0.06f, 0.125f), new Vector2(0.94f, 0.165f));
+            var sumBg = sumGo.AddComponent<Image>();
+            sumBg.color = new Color(0.10f, 0.28f, 0.20f, 0.88f);
+            sumBg.raycastTarget = false;
+            var sumTxtGo = new GameObject("SummaryTxt");
+            sumTxtGo.transform.SetParent(sumGo.transform, false);
+            Stretch(sumTxtGo.AddComponent<RectTransform>(), new Vector2(0.02f, 0f), new Vector2(0.98f, 1f));
+            _summaryBanner = sumTxtGo.AddComponent<Text>();
+            _summaryBanner.font = _font;
+            _summaryBanner.fontSize = 18;
+            _summaryBanner.color = new Color(1f, 0.94f, 0.72f, 1f);
+            _summaryBanner.alignment = TextAnchor.MiddleCenter;
+            _summaryBanner.raycastTarget = false;
+            _summaryBanner.text = "同步回合大地图：点击灵矿抢占产金 · 点击仙山主城建楼募兵 · 清剿妖卫营得神兵再战年兽！";
         }
 
         public void ApplySnapshot(RoomSnapshotDto snap)
         {
             if (snap == null || snap.overworld_nodes == null) return;
+            if (_summaryBanner != null)
+            {
+                int built = 0;
+                if (snap.town_buildings != null)
+                    for (int b = 0; b < snap.town_buildings.Length; b++)
+                        if (snap.town_buildings[b].built) built++;
+                string artText = (snap.artifacts != null && snap.artifacts.Length > 0) ? string.Join(" / ", snap.artifacts) : "未获神兵（先攻打妖卫营掉落）";
+                _summaryBanner.text = $"主城建筑 {built}/4 | 神兵秘宝: {artText} | 点击任意据点同步行动";
+            }
             for (int i = 0; i < snap.overworld_nodes.Length; i++)
             {
                 var node = snap.overworld_nodes[i];
@@ -67,12 +96,17 @@ namespace Homm3.UI
 
                 var lbl = _nodeLabels[node.node_id];
                 var bg = _nodeBgs[node.node_id];
-                string extra = node.gold_income > 0 ? $"\n+{node.gold_income}金/回合" : (node.kind == "town" ? "\n点击募兵" : (node.kind == "camp" || node.kind == "boss" ? "\n点击开战" : ""));
+                string extra = node.gold_income > 0
+                    ? (node.kind == "town" ? $"\n主城建设/募兵 (+{node.gold_income})" : $"\n+{node.gold_income}金/回合")
+                    : (node.kind == "curio" ? "\n奇货摊选购"
+                    : (node.kind == "altar" ? "\n献祭得祝福"
+                    : (node.kind == "camp" ? (node.cleared ? "\n已清剿✓" : "\n先锋战(掉神兵)")
+                    : (node.kind == "boss" ? "\n年兽终极决战" : ""))));
                 lbl.text = node.name + extra + heroTag;
 
-                if (node.owner_team == 1) bg.color = new Color(0.11f, 0.45f, 0.30f, 0.88f);
-                else if (node.owner_team == 2) bg.color = new Color(0.75f, 0.20f, 0.18f, 0.88f);
-                else bg.color = new Color(0.78f, 0.58f, 0.18f, 0.88f);
+                if (node.owner_team == 1) bg.color = new Color(0.11f, 0.45f, 0.30f, 0.90f);
+                else if (node.owner_team == 2) bg.color = new Color(0.75f, 0.20f, 0.18f, 0.90f);
+                else bg.color = new Color(0.78f, 0.58f, 0.18f, 0.90f);
             }
         }
 
@@ -114,11 +148,11 @@ namespace Homm3.UI
             OnActionRequested?.Invoke(new BattleActionDto { type = "overworld_move", node_id = nodeId });
             if (kind == "town")
             {
-                OnActionRequested?.Invoke(new BattleActionDto { type = "recruit_stack" });
+                OnRequestOpenTown?.Invoke();
             }
             else if (kind == "curio")
             {
-                OnActionRequested?.Invoke(new BattleActionDto { type = "buy_curio", item_id = "curio_crit_scroll" });
+                OnRequestOpenCurio?.Invoke();
             }
             else if (kind == "altar")
             {
