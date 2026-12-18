@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using Homm3.Audio;
 using Homm3.Combat;
@@ -129,6 +130,8 @@ namespace Homm3.UI
         private string _lastTemplateCode = "";
         private string _localPlayerId = "";
         private string _equippedPetArt = "pet_jade_rabbit_default.png";
+        private string _equippedLobbyBg = "bg_overworld_spring_map.jpg";
+        private readonly HashSet<string> _ownedSkus = new HashSet<string>();
         private string _lastPhase = "";
         private RoomSnapshotDto _lastSnap;
         private bool _showingOverworld;
@@ -221,21 +224,42 @@ namespace Homm3.UI
 
         private void SyncOwnedCompanionPet(string[] ownedSkus)
         {
-            string pet = "pet_jade_rabbit_default.png";
+            _ownedSkus.Clear();
             if (ownedSkus != null)
             {
                 for (int i = 0; i < ownedSkus.Length; i++)
                 {
-                    if (ownedSkus[i] == "pet_pixiu_lucky") pet = "pet_pixiu_lucky.png";
-                    else if (ownedSkus[i] == "pet_golden_toad_spring" && pet == "pet_jade_rabbit_default.png") pet = "pet_golden_toad_spring.png";
+                    if (!string.IsNullOrEmpty(ownedSkus[i]))
+                        _ownedSkus.Add(ownedSkus[i]);
                 }
             }
+            ApplyCosmeticVisuals(null);
+        }
+
+        private void ApplyCosmeticVisuals(string trialSkuId)
+        {
+            string pet = "pet_jade_rabbit_default.png";
+            if (_ownedSkus.Contains("pet_pixiu_lucky")) pet = "pet_pixiu_lucky.png";
+            else if (_ownedSkus.Contains("pet_golden_toad_spring")) pet = "pet_golden_toad_spring.png";
+            if (trialSkuId == "pet_pixiu_lucky") pet = "pet_pixiu_lucky.png";
+            else if (trialSkuId == "pet_golden_toad_spring") pet = "pet_golden_toad_spring.png";
+
             _equippedPetArt = pet;
             if (_hexBoardView != null) _hexBoardView.SetEquippedPetFile(_equippedPetArt);
             if (_lobbyPetImg != null)
                 _art.LoadSprite(_equippedPetArt, sp => { if (sp != null && _lobbyPetImg != null) _lobbyPetImg.sprite = sp; });
             if (_settlementPetImg != null)
                 _art.LoadSprite(_equippedPetArt, sp => { if (sp != null && _settlementPetImg != null) _settlementPetImg.sprite = sp; });
+
+            string lobbyBg = (_ownedSkus.Contains("room_theme_spring_pavilion") || trialSkuId == "room_theme_spring_pavilion")
+                ? "bg_spring_pavilion.jpg"
+                : "bg_overworld_spring_map.jpg";
+            if (lobbyBg != _equippedLobbyBg || (_lobbyBg != null && _lobbyBg.sprite == null))
+            {
+                _equippedLobbyBg = lobbyBg;
+                if (_lobbyBg != null)
+                    _art.LoadSprite(_equippedLobbyBg, sp => { if (sp != null && _lobbyBg != null) _lobbyBg.sprite = sp; });
+            }
         }
 
         private static string DetectDefaultPlatformUrl()
@@ -749,8 +773,10 @@ namespace Homm3.UI
                         if (!ok) { SetStoreStatus("验单失败: " + msg); return; }
                         _sfx.Play(SfxKind.Coin);
                         SetStoreStatus($"已到账【{skuId}】（战力+0 良心纯外观）！");
-                        if (skuId == "pet_golden_toad_spring" || skuId == "pet_pixiu_lucky")
-                            SyncOwnedCompanionPet(new[] { skuId });
+                        _ownedSkus.Add(skuId);
+                        if (skuId == "bundle_spring_fortune_set")
+                            _ownedSkus.Add("pet_golden_toad_spring");
+                        ApplyCosmeticVisuals(null);
                     });
                 });
             });
@@ -764,7 +790,11 @@ namespace Homm3.UI
             _http.StartFreeTrial(sku.id, (ok, msg) =>
             {
                 SetStoreStatus(ok ? $"已装备【{sku.name}】1 局免费试穿（结算自动回收）" : "试穿提示: " + msg);
-                if (ok) _sfx.Play(SfxKind.Tap);
+                if (ok)
+                {
+                    _sfx.Play(SfxKind.Tap);
+                    ApplyCosmeticVisuals(sku.id);
+                }
             });
         }
 
@@ -1353,24 +1383,24 @@ namespace Homm3.UI
             frameGo.transform.SetParent(box.transform, false);
             Stretch(frameGo.AddComponent<RectTransform>(), Vector2.zero, Vector2.one);
             _settlementFrameImg = frameGo.AddComponent<Image>();
-            _settlementFrameImg.color = new Color(1f, 0.98f, 0.92f, 0.22f);
+            _settlementFrameImg.color = Color.white;
             _settlementFrameImg.raycastTarget = false;
             _art.LoadSprite("ui_share_card_frame.png", sp => { if (sp != null && _settlementFrameImg != null) _settlementFrameImg.sprite = sp; });
 
             var petGo = new GameObject("SettleCompanionPet");
             petGo.transform.SetParent(box.transform, false);
-            Stretch(petGo.AddComponent<RectTransform>(), new Vector2(0.76f, 0.30f), new Vector2(0.96f, 0.76f));
+            Stretch(petGo.AddComponent<RectTransform>(), new Vector2(0.73f, 0.30f), new Vector2(0.91f, 0.72f));
             _settlementPetImg = petGo.AddComponent<Image>();
             _settlementPetImg.preserveAspect = true;
             _settlementPetImg.raycastTarget = false;
             _art.LoadSprite(_equippedPetArt, sp => { if (sp != null && _settlementPetImg != null) _settlementPetImg.sprite = sp; });
 
             _settlementText = CreateLabel("Summary", box.transform, "", 23, ColJadeDark, TextAnchor.MiddleCenter);
-            Stretch(_settlementText.rectTransform, new Vector2(0.05f, 0.28f), new Vector2(0.75f, 0.90f));
+            Stretch(_settlementText.rectTransform, new Vector2(0.09f, 0.26f), new Vector2(0.72f, 0.85f));
 
             var bar = CreateHBar("SettleBtns", box.transform, new Vector2(0.14f, 0.08f), new Vector2(0.86f, 0.22f), 20f);
-            CreateButton("BtnAgain", bar.transform, "再来一局", ColJadeDark, () => { _ws.Disconnect(); OnClickCreateMatch("pve_coop"); });
-            CreateButton("BtnBack", bar.transform, "返回征战大厅", ColGold, () => { _ws.Disconnect(); _activeRoomId = ""; _activeBattleTicket = ""; ShowLobbyScreen(); RefreshOnlineRooms(); });
+            CreateButton("BtnAgain", bar.transform, "再来一局", ColJadeDark, () => { _ws.Disconnect(); ApplyCosmeticVisuals(null); OnClickCreateMatch("pve_coop"); });
+            CreateButton("BtnBack", bar.transform, "返回征战大厅", ColGold, () => { _ws.Disconnect(); _activeRoomId = ""; _activeBattleTicket = ""; ApplyCosmeticVisuals(null); ShowLobbyScreen(); RefreshOnlineRooms(); });
         }
 
         private Slider CreateLabeledSlider(Transform parent, string label, float min, float max, float val, Vector2 aMin, Vector2 aMax)

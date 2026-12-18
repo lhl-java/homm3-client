@@ -17,41 +17,49 @@ namespace Homm3.UI
         private readonly HashSet<string> _missing = new HashSet<string>();
         private string _remoteCdnBaseUrl = "";
 
-        // Ships with 8 verified Nano Banana 3 assets; maps pending Batch-3 SKU filenames cleanly to existing art with ZERO HTTP 404s.
+        // All 22 verified Nano Banana 3 assets (Batch 1–3) ship directly in StreamingAssets/Art with ZERO placeholder aliases and ZERO HTTP 404s.
         private static string MapLocalShippedOrAlias(string fileName, string fallbackFileName)
         {
             switch (fileName.ToLowerInvariant())
             {
-                case "bg_hex_battle_spring_sanctuary.jpg":
-                case "bg_overworld_spring_map.jpg":
+                // Transparent 2D sprites & store icons (PNG RGBA)
                 case "boss_nianshou_general.png":
                 case "bundle_spring_fortune_set.png":
                 case "hero_spring_caishen.png":
+                case "pack_founder_supporter.png":
                 case "pet_golden_toad_spring.png":
-                case "unit_danxia_phoenix.png":
-                case "unit_penglai_archer.png":
-                    return fileName;
                 case "pet_jade_rabbit_default.png":
                 case "pet_pixiu_lucky.png":
-                    return "pet_golden_toad_spring.png";
-                case "unit_kunlun_qilin.png":
-                    return "boss_nianshou_general.png";
-                case "ui_crit_calligraphy.png":
-                    return "unit_danxia_phoenix.png";
-                case "sku_wardrobe_4in1.png":
-                    return "hero_spring_caishen.png";
-                case "ui_share_card_frame.png":
-                case "ui_travelogue_vol1.png":
-                case "cover_buyout.png":
-                    return "bg_overworld_spring_map.jpg";
-                case "bg_spring_pavilion.png":
-                case "dlc_kunlun_realm.png":
-                    return "bg_hex_battle_spring_sanctuary.jpg";
-                case "vfx_spring_firecracker.png":
                 case "sku_ingot_drop_skin.png":
                 case "sku_perm_no_ad_card.png":
-                case "pack_founder_supporter.png":
-                    return "bundle_spring_fortune_set.png";
+                case "sku_wardrobe_4in1.png":
+                case "ui_crit_calligraphy.png":
+                case "ui_travelogue_vol1.png":
+                case "unit_danxia_phoenix.png":
+                case "unit_kunlun_qilin.png":
+                case "unit_penglai_archer.png":
+                case "vfx_spring_firecracker.png":
+                    return fileName;
+
+                // Full-bleed 16:9 backgrounds, frames & key-art covers (lightweight JPG runtime copies)
+                case "bg_hex_battle_spring_sanctuary.png":
+                case "bg_hex_battle_spring_sanctuary.jpg":
+                    return "bg_hex_battle_spring_sanctuary.jpg";
+                case "bg_overworld_spring_map.png":
+                case "bg_overworld_spring_map.jpg":
+                    return "bg_overworld_spring_map.jpg";
+                case "bg_spring_pavilion.png":
+                case "bg_spring_pavilion.jpg":
+                    return "bg_spring_pavilion.jpg";
+                case "ui_share_card_frame.png":
+                case "ui_share_card_frame.jpg":
+                    return "ui_share_card_frame.jpg";
+                case "cover_buyout.png":
+                case "cover_buyout.jpg":
+                    return "cover_buyout.jpg";
+                case "dlc_kunlun_realm.png":
+                case "dlc_kunlun_realm.jpg":
+                    return "dlc_kunlun_realm.jpg";
                 default:
                     return string.IsNullOrEmpty(fallbackFileName) ? fileName : fallbackFileName;
             }
