@@ -2,7 +2,7 @@ using System;
 
 namespace Homm3.Network
 {
-    // All DTOs strictly use flat arrays so Unity JsonUtility serializes/deserializes with zero reflection failure.
+    // All DTOs strictly use flat arrays so Unity JsonUtility serializes/deserializes cleanly under High stripping.
 
     [Serializable]
     public sealed class LoginRequestDto
@@ -84,6 +84,24 @@ namespace Homm3.Network
     }
 
     [Serializable]
+    public sealed class TravelogueVolumeDto
+    {
+        public string volume_id;
+        public bool unlocked_paid;
+        public long xp;
+        public int level;
+        public int[] claimed_levels;
+        public bool never_expires;
+    }
+
+    [Serializable]
+    public sealed class TravelogueStateResponseDto
+    {
+        public bool ok;
+        public TravelogueVolumeDto[] volumes;
+    }
+
+    [Serializable]
     public sealed class PveTemplateCreateDto
     {
         public string name;
@@ -139,6 +157,87 @@ namespace Homm3.Network
     }
 
     [Serializable]
+    public sealed class BattleRoomSummaryDto
+    {
+        public string room_id;
+        public string mode;
+        public string template_code;
+        public int round;
+        public string phase;
+    }
+
+    [Serializable]
+    public sealed class BattleRoomListResponseDto
+    {
+        public bool ok;
+        public BattleRoomSummaryDto[] rooms;
+    }
+
+    [Serializable]
+    public sealed class OverworldNodeDto
+    {
+        public string node_id;
+        public string name;
+        public string kind;
+        public int x;
+        public int y;
+        public int owner_team;
+        public bool cleared;
+        public int gold_income;
+    }
+
+    [Serializable]
+    public sealed class OverworldHeroDto
+    {
+        public string player_id;
+        public string display_name;
+        public int team;
+        public string faction;
+        public string node_id;
+        public int x;
+        public int y;
+        public int mana;
+        public int max_mana;
+        public int hero_level;
+        public int hero_xp;
+        public bool pending_level_up;
+        public string cosmetic_skin;
+    }
+
+    [Serializable]
+    public sealed class Vec2Dto
+    {
+        public float x;
+        public float y;
+    }
+
+    [Serializable]
+    public sealed class HazardZoneDto
+    {
+        public string id;
+        public Vec2Dto center;
+        public float radius;
+    }
+
+    [Serializable]
+    public sealed class LevelChoiceDto
+    {
+        public string skill_id;
+        public string name;
+        public string branch;
+        public string desc;
+    }
+
+    [Serializable]
+    public sealed class CurioItemDto
+    {
+        public string item_id;
+        public string name;
+        public int cost;
+        public string effect;
+    }
+
+    [Serializable]
     public sealed class HexUnitDto
     {
         public string unit_id;
@@ -148,7 +247,12 @@ namespace Homm3.Network
         public string faction;
         public int tier;
         public string element;
+        public string sprite_key;
         public bool is_ranged;
+        public int move_range;
+        public int attack_range;
+        public int stack_count;
+        public int hp_per_unit;
         public int q;
         public int r;
         public int hp;
@@ -156,6 +260,9 @@ namespace Homm3.Network
         public int attack;
         public int defense;
         public bool alive;
+        public bool has_acted;
+        public long exposed_until_ms;
+        public string last_element_hit;
         public string cosmetic_skin;
     }
 
@@ -176,6 +283,7 @@ namespace Homm3.Network
         public string actor_id;
         public string target;
         public int value;
+        public bool crit;
         public string detail;
     }
 
@@ -188,10 +296,21 @@ namespace Homm3.Network
         public string template_code;
         public int round;
         public string phase;
+        public int winner_team;
         public int fever_streak;
         public int fever_rounds_left;
+        public int fever_triggers;
         public int match_gold;
+        public int gold_per_round;
+        public string[] host_dlc_ids;
+        public OverworldNodeDto[] overworld_nodes;
+        public OverworldHeroDto[] overworld_heroes;
         public HexUnitDto[] units;
+        public HazardZoneDto[] hazards;
+        public LevelChoiceDto[] level_choices;
+        public string[] banished_skills;
+        public int rerolls_left;
+        public CurioItemDto[] curio_shop;
         public MacroDirectiveDto macro_directive;
         public BattleEventDto[] recent_events;
     }
@@ -213,6 +332,8 @@ namespace Homm3.Network
         public string type;
         public string unit_id;
         public string target_id;
+        public string faction;
+        public string node_id;
         public int q;
         public int r;
         public string skill_id;

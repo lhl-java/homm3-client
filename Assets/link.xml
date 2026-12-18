@@ -8,11 +8,21 @@
     <type fullname="Homm3.Network.CatalogResponseDto" preserve="all"/>
     <type fullname="Homm3.Network.BundleQuoteDto" preserve="all"/>
     <type fullname="Homm3.Network.BundleQuoteResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.TravelogueVolumeDto" preserve="all"/>
+    <type fullname="Homm3.Network.TravelogueStateResponseDto" preserve="all"/>
     <type fullname="Homm3.Network.PveTemplateCreateDto" preserve="all"/>
     <type fullname="Homm3.Network.PveTemplateDto" preserve="all"/>
     <type fullname="Homm3.Network.PveTemplateResponseDto" preserve="all"/>
     <type fullname="Homm3.Network.RoomRecordDto" preserve="all"/>
     <type fullname="Homm3.Network.CreateRoomResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.BattleRoomSummaryDto" preserve="all"/>
+    <type fullname="Homm3.Network.BattleRoomListResponseDto" preserve="all"/>
+    <type fullname="Homm3.Network.OverworldNodeDto" preserve="all"/>
+    <type fullname="Homm3.Network.OverworldHeroDto" preserve="all"/>
+    <type fullname="Homm3.Network.Vec2Dto" preserve="all"/>
+    <type fullname="Homm3.Network.HazardZoneDto" preserve="all"/>
+    <type fullname="Homm3.Network.LevelChoiceDto" preserve="all"/>
+    <type fullname="Homm3.Network.CurioItemDto" preserve="all"/>
     <type fullname="Homm3.Network.HexUnitDto" preserve="all"/>
     <type fullname="Homm3.Network.MacroDirectiveDto" preserve="all"/>
     <type fullname="Homm3.Network.BattleEventDto" preserve="all"/>
