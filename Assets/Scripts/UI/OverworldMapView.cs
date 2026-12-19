@@ -122,28 +122,53 @@ namespace Homm3.UI
             Stretch(rt, new Vector2(cx - 0.085f, cy - 0.10f), new Vector2(cx + 0.085f, cy + 0.10f));
 
             var img = go.AddComponent<Image>();
-            img.color = new Color(0.14f, 0.38f, 0.28f, 0.88f);
+            img.color = new Color(0.14f, 0.38f, 0.28f, 0.90f);
             var btn = go.AddComponent<Button>();
             btn.onClick.AddListener(() => HandlePoiTap(capturedId, capturedKind));
+
+            // Real Nano Banana 3 icon thumbnail on every Overworld POI (eliminates plain solid-color rectangles).
+            var iconGo = new GameObject("PoiArt");
+            iconGo.transform.SetParent(go.transform, false);
+            Stretch(iconGo.AddComponent<RectTransform>(), new Vector2(0.06f, 0.36f), new Vector2(0.94f, 0.94f));
+            var iconImg = iconGo.AddComponent<Image>();
+            iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
+            string artFile = PoiArtForKind(node.kind);
+            if (_art != null && !string.IsNullOrEmpty(artFile))
+                _art.LoadSprite(artFile, sp => { if (sp != null && iconImg != null) iconImg.sprite = sp; });
 
             var txtGo = new GameObject("Label");
             txtGo.transform.SetParent(go.transform, false);
             var txtRt = txtGo.AddComponent<RectTransform>();
-            Stretch(txtRt, new Vector2(0.04f, 0.04f), new Vector2(0.96f, 0.96f));
+            Stretch(txtRt, new Vector2(0.03f, 0.02f), new Vector2(0.97f, 0.42f));
             var txt = txtGo.AddComponent<Text>();
             txt.font = _font;
-            txt.fontSize = 19;
+            txt.fontSize = 15;
             txt.fontStyle = FontStyle.Bold;
             txt.color = Color.white;
             txt.alignment = TextAnchor.MiddleCenter;
             txt.raycastTarget = false;
             var outl = txtGo.AddComponent<Outline>();
-            outl.effectColor = new Color(0.08f, 0.08f, 0.06f, 0.88f);
+            outl.effectColor = new Color(0.08f, 0.08f, 0.06f, 0.92f);
             outl.effectDistance = new Vector2(1.2f, -1.2f);
 
             _nodeButtons[node.node_id] = btn;
             _nodeLabels[node.node_id] = txt;
             _nodeBgs[node.node_id] = img;
+        }
+
+        private static string PoiArtForKind(string kind)
+        {
+            switch (kind)
+            {
+                case "town": return "bg_spring_pavilion.jpg";
+                case "mine": return "sku_ingot_drop_skin.png";
+                case "curio": return "bundle_spring_fortune_set.png";
+                case "altar": return "ui_travelogue_vol1.png";
+                case "camp": return "unit_danxia_phoenix.png";
+                case "boss": return "boss_nianshou_general.png";
+                default: return "bundle_spring_fortune_set.png";
+            }
         }
 
         private void HandlePoiTap(string nodeId, string kind)

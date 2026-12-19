@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace Homm3.UI
@@ -27,9 +28,27 @@ namespace Homm3.UI
     [RequireComponent(typeof(RectTransform))]
     public sealed class SafeAreaFitter : MonoBehaviour
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        private static extern float Homm3_GetCapsuleRightMarginRatio();
+#endif
         private RectTransform _rt;
         private Rect _lastSafe;
         private Vector2Int _lastScreen;
+        private float _lastCapsuleRatio = -1f;
+
+        public static float CapsuleRightMarginRatio
+        {
+            get
+            {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                try { return Mathf.Clamp(Homm3_GetCapsuleRightMarginRatio(), 0f, 0.32f); }
+                catch { return 0f; }
+#else
+                return 0f;
+#endif
+            }
+        }
 
         private void Awake()
         {
@@ -43,16 +62,18 @@ namespace Homm3.UI
         {
             var safe = Screen.safeArea;
             var screen = new Vector2Int(Screen.width, Screen.height);
-            if (safe == _lastSafe && screen == _lastScreen) return;
+            float cap = CapsuleRightMarginRatio;
+            if (safe == _lastSafe && screen == _lastScreen && Mathf.Abs(cap - _lastCapsuleRatio) < 0.001f) return;
             if (screen.x <= 0 || screen.y <= 0) return;
             _lastSafe = safe;
             _lastScreen = screen;
+            _lastCapsuleRatio = cap;
 
             Vector2 min = safe.position;
             Vector2 max = safe.position + safe.size;
             min.x /= screen.x;
             min.y /= screen.y;
-            max.x /= screen.x;
+            max.x = Mathf.Min(max.x / screen.x, 1f - cap);
             max.y /= screen.y;
             _rt.anchorMin = min;
             _rt.anchorMax = max;

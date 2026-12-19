@@ -67,5 +67,20 @@ mergeInto(LibraryManager.library, {
     } catch (e) {}
     window.__homm3WS.mini = null;
     window.__homm3WS.sock = null;
+  },
+
+  Homm3_GetCapsuleRightMarginRatio: function () {
+    try {
+      var api = (typeof wx !== "undefined" && wx.getMenuButtonBoundingClientRect) ? wx :
+                ((typeof tt !== "undefined" && tt.getMenuButtonBoundingClientRect) ? tt : null);
+      if (!api || !api.getSystemInfoSync) return 0.0;
+      var sys = api.getSystemInfoSync();
+      var rect = api.getMenuButtonBoundingClientRect();
+      if (sys && rect && sys.windowWidth > 0 && rect.left > 0) {
+        var ratio = (sys.windowWidth - rect.left + 8) / sys.windowWidth;
+        return Math.max(0.0, Math.min(0.32, ratio));
+      }
+    } catch (e) {}
+    return 0.0;
   }
 });

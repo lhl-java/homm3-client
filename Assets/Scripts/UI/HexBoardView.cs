@@ -64,6 +64,7 @@ namespace Homm3.UI
         private readonly CellVisual[,] _cells = new CellVisual[GridW, GridH];
         private readonly Queue<Text> _damagePopPool = new Queue<Text>(16);
         private readonly Queue<Image> _sparkPool = new Queue<Image>(32);
+        private readonly Queue<Image> _artVfxPool = new Queue<Image>(8);
 
         private RoomSnapshotDto _snap;
         private string _localPlayerId;
@@ -216,6 +217,8 @@ namespace Homm3.UI
                     Color popColor = latest.crit ? new Color(1f, 0.88f, 0.16f, 1f) : new Color(1f, 0.34f, 0.26f, 1f);
                     SpawnFloatingPop(targetU.q, targetU.r, popText, popColor, latest.crit);
                     SpawnHitSparks(targetU.q, targetU.r, latest.crit ? 14 : 7, latest.crit ? new Color(1f, 0.85f, 0.22f, 1f) : new Color(1f, 0.48f, 0.26f, 1f));
+                    if (latest.crit)
+                        SpawnArtVfx(targetU.q, targetU.r, "ui_crit_calligraphy.png", 96f, 0.78f);
                     if (_juice != null)
                         _juice.TriggerUiImpact(latest.crit ? JuiceTier.Large : JuiceTier.Medium, cell.PortraitRt, cell.UnitPortrait, knockDir);
                     if (_sfx != null)
@@ -232,16 +235,27 @@ namespace Homm3.UI
                     if (_sfx != null) _sfx.Play(SfxKind.SpellHeal);
                 }
             }
-            else if (latest.type == "easter_redpacket")
+            else if (latest.type == "easter_redpacket" || latest.type == "mine_captured" || latest.type == "camp_cleared")
             {
-                SpawnFloatingPop(GridW / 2, GridH / 2, $"+{latest.value} 财神红包!", new Color(1f, 0.86f, 0.18f, 1f), true);
+                SpawnFloatingPop(GridW / 2, GridH / 2, latest.type == "easter_redpacket" ? $"+{latest.value} 财神红包!" : $"+{latest.value} 元宝!", new Color(1f, 0.86f, 0.18f, 1f), true);
                 SpawnHitSparks(GridW / 2, GridH / 2, 16, new Color(1f, 0.82f, 0.18f, 1f));
+                SpawnArtVfx(GridW / 2, GridH / 2, "sku_ingot_drop_skin.png", 112f, 0.95f);
                 if (_sfx != null) _sfx.Play(SfxKind.Coin);
+            }
+            else if (latest.type == "fever_triggered")
+            {
+                SpawnFloatingPop(GridW / 2, GridH / 2, "祥瑞狂潮!", new Color(1f, 0.86f, 0.18f, 1f), true);
+                SpawnArtVfx(GridW / 2, GridH / 2, "vfx_spring_firecracker.png", 128f, 1.05f);
+                if (_sfx != null) _sfx.Play(SfxKind.Crit);
             }
             else if (latest.type == "move" && _sfx != null) _sfx.Play(SfxKind.Move);
             else if (latest.type == "emote" && _sfx != null) _sfx.Play(SfxKind.Emote);
-            else if ((latest.type == "mine_captured" || latest.type == "build_town" || latest.type == "buy_curio") && _sfx != null) _sfx.Play(SfxKind.Coin);
-            else if (latest.type == "victory" && _sfx != null) _sfx.Play(SfxKind.Victory);
+            else if ((latest.type == "build_town" || latest.type == "buy_curio") && _sfx != null) _sfx.Play(SfxKind.Coin);
+            else if (latest.type == "victory")
+            {
+                SpawnArtVfx(GridW / 2, GridH / 2, "vfx_spring_firecracker.png", 148f, 1.25f);
+                if (_sfx != null) _sfx.Play(SfxKind.Victory);
+            }
         }
 
         private void BuildHexCells()
@@ -587,6 +601,59 @@ namespace Homm3.UI
             img.sprite = _sparkSprite;
             img.raycastTarget = false;
             return img;
+        }
+
+        private void SpawnArtVfx(int q, int r, string artFile, float sizePx, float durationSec)
+        {
+            if (_fxLayer == null || _art == null || q < 0 || q >= GridW || r < 0 || r >= GridH) return;
+            _art.LoadSprite(artFile, sp =>
+            {
+                if (sp == null || _fxLayer == null) return;
+                var img = _artVfxPool.Count > 0 ? _artVfxPool.Dequeue() : CreateArtVfxImage();
+                img.gameObject.SetActive(true);
+                img.sprite = sp;
+                img.color = Color.white;
+                var cellRt = _cells[q, r].Root;
+                var rt = img.rectTransform;
+                Vector2 centerAnchor = (cellRt.anchorMin + cellRt.anchorMax) * 0.5f;
+                rt.anchorMin = centerAnchor;
+                rt.anchorMax = centerAnchor;
+                rt.sizeDelta = new Vector2(sizePx, sizePx);
+                rt.anchoredPosition = Vector2.zero;
+                rt.localScale = Vector3.one * 0.45f;
+                StartCoroutine(AnimateArtVfxRoutine(img, durationSec));
+            });
+        }
+
+        private Image CreateArtVfxImage()
+        {
+            var go = new GameObject("ArtVfxBurst");
+            go.transform.SetParent(_fxLayer, false);
+            var img = go.AddComponent<Image>();
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            return img;
+        }
+
+        private IEnumerator AnimateArtVfxRoutine(Image img, float dur)
+        {
+            float elapsed = 0f;
+            var rt = img.rectTransform;
+            while (elapsed < dur && img != null)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float u = Mathf.Clamp01(elapsed / dur);
+                float pop = u < 0.25f ? Mathf.Lerp(0.45f, 1.24f, u / 0.25f) : Mathf.Lerp(1.24f, 0.96f, (u - 0.25f) / 0.75f);
+                rt.localScale = new Vector3(pop, pop, 1f);
+                rt.anchoredPosition = new Vector2(0f, 38f * u);
+                img.color = new Color(1f, 1f, 1f, u < 0.65f ? 1f : Mathf.Lerp(1f, 0f, (u - 0.65f) / 0.35f));
+                yield return null;
+            }
+            if (img != null)
+            {
+                img.gameObject.SetActive(false);
+                _artVfxPool.Enqueue(img);
+            }
         }
 
         private IEnumerator AnimateSparkRoutine(Image img, Vector2 vel)

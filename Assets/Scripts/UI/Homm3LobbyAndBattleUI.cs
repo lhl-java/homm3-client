@@ -47,6 +47,7 @@ namespace Homm3.UI
 
         // Modals
         private GameObject _infoModal;
+        private Image _infoModalIcon;
         private Text _infoModalTitle;
         private Text _infoModalBody;
         private Button _infoClaimBtn;
@@ -775,7 +776,12 @@ namespace Homm3.UI
                         SetStoreStatus($"已到账【{skuId}】（战力+0 良心纯外观）！");
                         _ownedSkus.Add(skuId);
                         if (skuId == "bundle_spring_fortune_set")
+                        {
+                            _ownedSkus.Add("skin_hero_spring_caishen");
                             _ownedSkus.Add("pet_golden_toad_spring");
+                            _ownedSkus.Add("ice_ingot_drop_skin");
+                            _ownedSkus.Add("ice_calligraphy_crit");
+                        }
                         ApplyCosmeticVisuals(null);
                     });
                 });
@@ -1016,7 +1022,16 @@ namespace Homm3.UI
             // Bottom Navigation Bar: Store / Trial / Gap Bundle / Travelogue / Custom 6-Char PVE Workshop
             var navBar = CreateHBar("BottomNav", card.transform, new Vector2(0.03f, 0.04f), new Vector2(0.97f, 0.16f), 14f);
             CreateButton("NavStore", navBar.transform, "良心外观坊(0战力)", ColJadeDark, OpenStoreModal);
-            CreateButton("NavTrial", navBar.transform, "1局免费试穿", ColJadeMid, () => _http.StartFreeTrial("skin_hero_spring_caishen", (ok, m) => SetStatus(ok ? "招财仙君 1 局免费试穿已装备（结算自动回收）" : "试穿提示: " + m)));
+            CreateButton("NavTrial", navBar.transform, "1局免费试穿", ColJadeMid, () => _http.StartFreeTrial("skin_hero_spring_caishen", (ok, m) =>
+            {
+                SetStatus(ok ? "招财仙君 1 局免费试穿已装备（结算自动回收）" : "试穿提示: " + m);
+                if (ok)
+                {
+                    _sfx.Play(SfxKind.Tap);
+                    ApplyCosmeticVisuals("skin_hero_spring_caishen");
+                    _art.LoadSprite("hero_spring_caishen.png", sp => { if (sp != null && _factionPreviewImg != null) _factionPreviewImg.sprite = sp; });
+                }
+            }));
             CreateButton("NavBundle", navBar.transform, "8.5折缺口礼盒报价", ColGold, () => _http.QuoteGapBundle("bundle_spring_fortune_set", (r, e) => SetStatus(e == null && r != null && r.ok ? $"缺口礼盒仅补买{r.quote.missing_items.Length}件，8.5折 ¥{r.quote.discounted_fen / 100f:0.00}" : "报价提示: " + e)));
             CreateButton("NavTravel", navBar.transform, "游历手记(永不过期)", ColJadeMid, OpenTravelogueModal);
             CreateButton("NavWorkshop", navBar.transform, "自定义6位码PVE工坊", ColCrimson, () => _pveWorkshopModal.SetActive(true));
@@ -1123,6 +1138,7 @@ namespace Homm3.UI
             Stretch(closeBtn.GetComponent<RectTransform>(), new Vector2(0.84f, 0.85f), new Vector2(0.96f, 0.94f));
 
             string[] ids = { "fortune_hall", "spell_tower", "barracks_lv2", "bastion_wall" };
+            string[] bldgArt = { "sku_ingot_drop_skin.png", "ui_travelogue_vol1.png", "unit_kunlun_qilin.png", "bg_spring_pavilion.jpg" };
             for (int i = 0; i < 4; i++)
             {
                 string bid = ids[i];
@@ -1134,6 +1150,7 @@ namespace Homm3.UI
                 float y0 = y1 - 0.22f;
                 var btn = CreateButton("Build_" + bid, box.transform, bid, ColJadeDark, () => SendBattleAction(new BattleActionDto { type = "build_town", building_id = bid }));
                 Stretch(btn.GetComponent<RectTransform>(), new Vector2(x0, y0), new Vector2(x1, y1));
+                AttachButtonIcon(btn, bldgArt[i], new Vector2(0.03f, 0.14f), new Vector2(0.24f, 0.86f), new Vector2(0.26f, 0.06f), new Vector2(0.96f, 0.94f));
                 _townBuildBtns[i] = btn;
                 _townBuildLabels[i] = btn.GetComponentInChildren<Text>();
             }
@@ -1158,6 +1175,7 @@ namespace Homm3.UI
             Stretch(closeBtn.GetComponent<RectTransform>(), new Vector2(0.84f, 0.83f), new Vector2(0.96f, 0.93f));
 
             string[] itemIds = { "curio_crit_scroll", "curio_heal_gourd", "curio_mana_tea" };
+            string[] curioArt = { "ui_crit_calligraphy.png", "pet_jade_rabbit_default.png", "sku_wardrobe_4in1.png" };
             for (int i = 0; i < 3; i++)
             {
                 string cid = itemIds[i];
@@ -1165,6 +1183,7 @@ namespace Homm3.UI
                 float x1 = x0 + 0.29f;
                 var btn = CreateButton("Curio_" + cid, box.transform, cid, ColJadeDark, () => SendBattleAction(new BattleActionDto { type = "buy_curio", item_id = cid }));
                 Stretch(btn.GetComponent<RectTransform>(), new Vector2(x0, 0.34f), new Vector2(x1, 0.76f));
+                AttachButtonIcon(btn, curioArt[i], new Vector2(0.18f, 0.40f), new Vector2(0.82f, 0.94f), new Vector2(0.05f, 0.05f), new Vector2(0.95f, 0.39f));
                 _curioBtns[i] = btn;
                 _curioLabels[i] = btn.GetComponentInChildren<Text>();
             }
@@ -1181,7 +1200,7 @@ namespace Homm3.UI
             var bar = CreateHBar("EmoteBtns", _emotePopup.transform, new Vector2(0.02f, 0.14f), new Vector2(0.98f, 0.86f), 8f);
             CreateButton("Em1", bar.transform, "集火年兽!", ColCrimson, () => SendQuickEmote("focus_boss"));
             CreateButton("Em2", bar.transform, "留怪连携!", ColGold, () => SendQuickEmote("combo_ready"));
-            CreateButton("Em3", bar.transform, "新春大吉🧧", ColJadeMid, () => SendQuickEmote("gg_spring"));
+            CreateButton("Em3", bar.transform, "新春大吉!", ColJadeMid, () => SendQuickEmote("gg_spring"));
             CreateButton("Em4", bar.transform, "漂亮暴击!", ColCrimson, () => SendQuickEmote("nice_crit"));
             CreateButton("Em5", bar.transform, "等我加盾", ColJadeDark, () => SendQuickEmote("wait_me"));
             _emotePopup.SetActive(false);
@@ -1200,7 +1219,14 @@ namespace Homm3.UI
             var box = CreatePanel("Box", _infoModal.transform, ColParchment);
             Stretch(box.GetComponent<RectTransform>(), new Vector2(0.14f, 0.14f), new Vector2(0.86f, 0.86f));
             _infoModalTitle = CreateLabel("Title", box.transform, "", 28, ColJadeDark, TextAnchor.MiddleLeft);
-            Stretch(_infoModalTitle.rectTransform, new Vector2(0.04f, 0.84f), new Vector2(0.80f, 0.95f));
+            Stretch(_infoModalTitle.rectTransform, new Vector2(0.16f, 0.84f), new Vector2(0.80f, 0.95f));
+            var infoIconGo = new GameObject("TravelogueIcon");
+            infoIconGo.transform.SetParent(box.transform, false);
+            Stretch(infoIconGo.AddComponent<RectTransform>(), new Vector2(0.04f, 0.81f), new Vector2(0.14f, 0.96f));
+            _infoModalIcon = infoIconGo.AddComponent<Image>();
+            _infoModalIcon.preserveAspect = true;
+            _infoModalIcon.raycastTarget = false;
+            _art.LoadSprite("ui_travelogue_vol1.png", sp => { if (sp != null && _infoModalIcon != null) _infoModalIcon.sprite = sp; });
             var closeBtn = CreateButton("Close", box.transform, "关闭", ColCrimson, () => _infoModal.SetActive(false));
             Stretch(closeBtn.GetComponent<RectTransform>(), new Vector2(0.84f, 0.85f), new Vector2(0.96f, 0.94f));
             _infoModalBody = CreateLabel("Body", box.transform, "", 20, ColInk, TextAnchor.UpperLeft);
@@ -1510,6 +1536,19 @@ namespace Homm3.UI
             var txt = CreateLabel("Label", go.transform, label, 20, Color.white, TextAnchor.MiddleCenter);
             Stretch(txt.rectTransform, new Vector2(0.04f, 0.04f), new Vector2(0.96f, 0.96f));
             return btn;
+        }
+
+        private void AttachButtonIcon(Button btn, string artFile, Vector2 iconMin, Vector2 iconMax, Vector2 lblMin, Vector2 lblMax)
+        {
+            var iconGo = new GameObject("Icon");
+            iconGo.transform.SetParent(btn.transform, false);
+            Stretch(iconGo.AddComponent<RectTransform>(), iconMin, iconMax);
+            var iconImg = iconGo.AddComponent<Image>();
+            iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
+            _art.LoadSprite(artFile, sp => { if (sp != null && iconImg != null) iconImg.sprite = sp; });
+            var lbl = btn.GetComponentInChildren<Text>();
+            if (lbl != null) Stretch(lbl.rectTransform, lblMin, lblMax);
         }
 
         private static void Stretch(RectTransform rt, Vector2 min, Vector2 max)
